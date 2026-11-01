@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crampons</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;800;900&display=swap">
+<style>
+  :root { --ink: #1B2340; --accent: #FFC93C; }
+  html, body { margin: 0; height: 100%; background: #2f7d3f; overflow: hidden; }
+  canvas { display: block; touch-action: none; }
+  #tuning {
+    position: fixed; top: 16px; right: 16px; width: 300px; max-height: calc(100% - 32px); overflow: auto;
+    box-sizing: border-box; padding: 16px; border-radius: 16px; background: rgba(27, 35, 64, 0.94); color: #fff;
+    font: 700 14px Nunito, system-ui, sans-serif;
+  }
+  #tuning h2 { margin: 0 0 4px; font: 400 24px "Lilita One", sans-serif; }
+  #tuning p { margin: 0 0 12px; color: #C9D2EE; font-weight: 700; }
+  #tuning label { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 0 0 10px; }
+  #tuning input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  #tuning output { color: var(--accent); font-variant-numeric: tabular-nums; }
+  #tuning button {
+    margin-top: 6px; padding: 10px 14px; border: 3px solid #0E1428; border-radius: 12px; background: var(--accent);
+    color: var(--ink); font: 900 14px Nunito, sans-serif; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="tuning" hidden></div>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

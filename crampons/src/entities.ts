@@ -1,0 +1,274 @@
+import { BALL_R, BAR_Z, GOAL_DEPTH, GOAL_W, PITCH_H, PITCH_W, POST_R, TUNING } from './config';
+import { clamp } from './math';
+
+export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
+export type PlayerState = 'run' | 'slide' | 'down' | 'dive' | 'hold' | 'celebrate';
+
+export class Team {
+  players: Player[] = [];
+  score = 0;
+  chaser: Player | null = null;
+  chaserTimer = 0;
+  opponent!: Team;
+
+  constructor(
+    readonly side: 'A' | 'B',
+    readonly name: string,
+    readonly short: string,
+    readonly color: string,
+    /** true : attaque vers le haut de l'écran (y = 0) */
+    readonly up: boolean,
+    readonly human: boolean,
+  ) {}
+
+  get ownGoalY() {
+    return this.up ? PITCH_H : 0;
+  }
+
+  get targetGoalY() {
+    return this.up ? 0 : PITCH_H;
+  }
+
+  /** Sens d'attaque en y : -1 vers le haut, +1 vers le bas. */
+  get forward() {
+    return this.up ? -1 : 1;
+  }
+
+  get keeper() {
+    return this.players[0];
+  }
+}
+
+export class Player {
+  x = 0;
+  y = 0;
+  vx = 0;
+  vy = 0;
+  fx = 0;
+  fy = -1;
+  state: PlayerState = 'run';
+  stateT = 0;
+  animT = 0;
+  touchCooldown = 0;
+  aiTimer = 0;
+  aiDir: [number, number] = [0, 0];
+  holdT = 0;
+
+  constructor(
+    readonly team: Team,
+    readonly index: number,
+    readonly role: Role,
+    /** apparence (cheveux, peau) : colonne de la planche de sprites */
+    readonly variant: number,
+    /** poste dans la formation : x de 0 à 1, profondeur d depuis son propre but */
+    readonly base: { x: number; d: number },
+  ) {}
+
+  get speed() {
+    return Math.hypot(this.vx, this.vy);
+  }
+
+  setState(s: PlayerState) {
+    this.state = s;
+    this.stateT = 0;
+  }
+
+  face(x: number, y: number) {
+    const l = Math.hypot(x, y);
+    if (l > 0.01) {
+      this.fx = x / l;
+      this.fy = y / l;
+    }
+  }
+
+  /** Rapproche la vitesse de la vitesse voulue, accélération bornée. */
+  steer(tvx: number, tvy: number, dt: number, accel = TUNING.playerAccel) {
+    const dvx = tvx - this.vx;
+    const dvy = tvy - this.vy;
+    const d = Math.hypot(dvx, dvy);
+    const m = accel * dt;
+    if (d <= m) {
+      this.vx = tvx;
+      this.vy = tvy;
+    } else {
+      this.vx += (dvx / d) * m;
+      this.vy += (dvy / d) * m;
+    }
+  }
+
+  update(dt: number) {
+    this.stateT += dt;
+    this.touchCooldown -= dt;
+    const damp = (k: number) => {
+      const f = Math.exp(-k * dt);
+      this.vx *= f;
+      this.vy *= f;
+    };
+    switch (this.state) {
+      case 'slide':
+        damp(2.2);
+        if (this.stateT > 0.55) this.setState('run');
+        break;
+      case 'down':
+        damp(7);
+        if (this.stateT > 0.9) this.setState('run');
+        break;
+      case 'dive':
+        damp(2.5);
+        if (this.stateT > 0.75) this.setState('run');
+        break;
+      case 'hold':
+      case 'celebrate':
+        this.vx = 0;
+        this.vy = 0;
+        break;
+    }
+    this.x = clamp(this.x + this.vx * dt, -70, PITCH_W + 70);
+    this.y = clamp(this.y + this.vy * dt, -60, PITCH_H + 60);
+    this.animT += (this.speed * dt) / 38;
+  }
+}
+
+export class Ball {
+  x = PITCH_W / 2;
+  y = PITCH_H / 2;
+  z = 0;
+  vx = 0;
+  vy = 0;
+  vz = 0;
+  /** effet latéral : > 0 courbe vers la droite de la trajectoire */
+  spin = 0;
+  roll = 0;
+  lastTouch: Player | null = null;
+  touchAge = 99;
+  holder: Player | null = null;
+  /** dans les filets : 0 non, -1 but du haut, +1 but du bas */
+  inNet = 0;
+
+  get speed() {
+    return Math.hypot(this.vx, this.vy);
+  }
+
+  place(x: number, y: number) {
+    this.x = x;
+    this.y = y;
+    this.z = 0;
+    this.vx = this.vy = this.vz = 0;
+    this.spin = 0;
+    this.holder = null;
+    this.inNet = 0;
+  }
+
+  update(dt: number) {
+    this.touchAge += dt;
+    if (this.holder) {
+      const h = this.holder;
+      this.x = h.x + h.fx * 4;
+      this.y = h.y + h.fy * 3 + 1;
+      this.z = 16;
+      this.vx = this.vy = this.vz = 0;
+      return;
+    }
+
+    const sp = this.speed;
+    if (Math.abs(this.spin) > 0.01 && sp > 30) {
+      // force perpendiculaire à la vitesse, bien plus forte en l'air
+      const k = ((this.z > 1 ? 1 : 0.3) * TUNING.curve * this.spin * dt) / sp;
+      const vx = this.vx;
+      this.vx += -this.vy * k;
+      this.vy += vx * k;
+      this.spin *= Math.exp(-0.8 * dt);
+    }
+
+    if (this.z > 0 || this.vz > 0) {
+      this.vz -= TUNING.gravity * dt;
+      const f = Math.exp(-TUNING.airDrag * dt);
+      this.vx *= f;
+      this.vy *= f;
+    } else {
+      const f = Math.exp(-TUNING.groundFriction * dt);
+      this.vx *= f;
+      this.vy *= f;
+      // petit freinage constant pour que le ballon finisse par s'arrêter
+      const s = this.speed;
+      if (s < 10) {
+        this.vx = this.vy = 0;
+      } else {
+        const k = Math.max(0, s - 32 * dt) / s;
+        this.vx *= k;
+        this.vy *= k;
+      }
+      this.spin *= Math.exp(-4 * dt);
+    }
+
+    const prevY = this.y;
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.z += this.vz * dt;
+    if (this.z < 0) {
+      this.z = 0;
+      if (this.vz < -70) {
+        this.vz = -this.vz * TUNING.bounce;
+        this.vx *= 0.9;
+        this.vy *= 0.9;
+      } else {
+        this.vz = 0;
+      }
+    }
+    this.roll += this.speed * dt;
+    this.collideGoal(0, -1, prevY);
+    this.collideGoal(PITCH_H, 1, prevY);
+  }
+
+  /** Poteaux, transversale et filets d'un but. out : côté du filet (-1 haut, +1 bas). */
+  private collideGoal(lineY: number, out: number, prevY: number) {
+    const cx = PITCH_W / 2;
+    const half = GOAL_W / 2;
+
+    if (this.z < BAR_Z) {
+      for (const px of [cx - half, cx + half]) {
+        const dx = this.x - px;
+        const dy = this.y - lineY;
+        const d = Math.hypot(dx, dy);
+        const min = POST_R + BALL_R;
+        if (d < min && d > 0) {
+          const nx = dx / d;
+          const ny = dy / d;
+          const vn = this.vx * nx + this.vy * ny;
+          if (vn < 0) {
+            this.vx -= 1.6 * vn * nx;
+            this.vy -= 1.6 * vn * ny;
+          }
+          this.x = px + nx * min;
+          this.y = lineY + ny * min;
+        }
+      }
+    }
+
+    const crossing = (prevY - lineY) * out <= 0 && (this.y - lineY) * out > 0;
+    if (crossing && Math.abs(this.x - cx) < half && Math.abs(this.z - BAR_Z) < BALL_R + 2) {
+      this.vy = -this.vy * 0.5;
+      this.y = lineY - out;
+      this.vz = Math.abs(this.vz) * 0.4 + 40;
+    }
+
+    if (this.inNet === out) {
+      const minX = cx - half + BALL_R;
+      const maxX = cx + half - BALL_R;
+      if (this.x < minX || this.x > maxX) {
+        this.x = clamp(this.x, minX, maxX);
+        this.vx *= -0.2;
+      }
+      const depth = (this.y - lineY) * out;
+      if (depth > GOAL_DEPTH - BALL_R) {
+        this.y = lineY + out * (GOAL_DEPTH - BALL_R);
+        this.vy *= -0.15;
+        this.vx *= 0.5;
+      }
+      if (this.z > BAR_Z - BALL_R) {
+        this.z = BAR_Z - BALL_R;
+        this.vz = Math.min(this.vz, 0);
+      }
+    }
+  }
+}

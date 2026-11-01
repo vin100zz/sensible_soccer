@@ -1,0 +1,19 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-11-01T08:50:00Z"},
+  "title": "Crampons — maquettes",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 720, "title": "1 · Écran titre"},
+    "Equipes.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 720, "title": "2 · Choix des équipes"},
+    "Match.dc.html": {"x": 2720, "y": 0, "w": 1280, "h": 720, "title": "3 · Match en cours"},
+    "But.dc.html": {"x": 0, "y": 840, "w": 1280, "h": 720, "title": "4 · But ! (ralenti)"},
+    "Sprites.dc.html": {"x": 1360, "y": 840, "w": 2640, "h": 720, "title": "5 · Planches de sprites (générées avec ChatGPT)"}
+  },
+  "order": ["Main.dc.html", "Equipes.dc.html", "Match.dc.html", "But.dc.html", "Sprites.dc.html"],
+  "notes": {
+    "titre": {"x": 0, "y": -300, "text": "Crampons — foot arcade vu de dessus", "kind": "title1", "maxW": 4000}
+  },
+  "designSystems": []
+}

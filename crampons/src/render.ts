@@ -1,0 +1,507 @@
+import type { Atlas } from './assets';
+import {
+  ACCENT,
+  BALL_R,
+  BAR_Z,
+  BOX_D,
+  BOX_W,
+  CIRCLE_R,
+  GOAL_DEPTH,
+  GOAL_W,
+  INK,
+  MARGIN,
+  PEN_D,
+  PEN_W,
+  PITCH_H,
+  PITCH_W,
+  SPOT_D,
+  SPRITE_SCALE,
+  TUNING,
+  Z_PROJ,
+} from './config';
+import type { Player } from './entities';
+import type { Match } from './match';
+import { clamp } from './math';
+
+const W = PITCH_W;
+const H = PITCH_H;
+const LINE = 'rgba(255,255,255,0.92)';
+const DISPLAY = '"Lilita One", "Nunito", sans-serif';
+const UI = 'Nunito, system-ui, sans-serif';
+
+export class Renderer {
+  private ctx: CanvasRenderingContext2D;
+  private camX = W / 2;
+  private camY = H / 2;
+  private zoom = 1;
+  private cssW = 0;
+  private cssH = 0;
+  private dpr = 1;
+  private net: CanvasPattern;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private atlas: Atlas,
+  ) {
+    this.ctx = canvas.getContext('2d')!;
+    this.net = this.makeNetPattern();
+    this.resize();
+    addEventListener('resize', () => this.resize());
+  }
+
+  private resize() {
+    this.dpr = Math.min(devicePixelRatio || 1, 2);
+    this.cssW = innerWidth;
+    this.cssH = innerHeight;
+    this.canvas.width = Math.round(this.cssW * this.dpr);
+    this.canvas.height = Math.round(this.cssH * this.dpr);
+    this.canvas.style.width = `${this.cssW}px`;
+    this.canvas.style.height = `${this.cssH}px`;
+    this.zoom = Math.min(this.cssW / 900, this.cssH / 540);
+  }
+
+  private makeNetPattern() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 8;
+    const g = c.getContext('2d')!;
+    g.strokeStyle = 'rgba(255,255,255,0.6)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(8, 8);
+    g.moveTo(8, 0);
+    g.lineTo(0, 8);
+    g.stroke();
+    return this.ctx.createPattern(c, 'repeat')!;
+  }
+
+  // ————— caméra —————
+
+  private updateCamera(m: Match, dt: number) {
+    const b = m.ball;
+    const tx = b.x + b.vx * 0.25;
+    const ty = b.y - b.z * Z_PROJ + b.vy * 0.3;
+    const k = Math.min(1, dt * 4.5);
+    this.camX += (tx - this.camX) * k;
+    this.camY += (ty - this.camY) * k;
+    const hw = this.cssW / this.zoom / 2;
+    const hh = this.cssH / this.zoom / 2;
+    const fit = (v: number, lo: number, hi: number, half: number) =>
+      hi - lo <= half * 2 ? (lo + hi) / 2 : clamp(v, lo + half, hi - half);
+    this.camX = fit(this.camX, -MARGIN, W + MARGIN, hw);
+    this.camY = fit(this.camY, -MARGIN - 40, H + MARGIN, hh);
+  }
+
+  private toScreen(x: number, y: number): [number, number] {
+    return [(x - this.camX) * this.zoom + this.cssW / 2, (y - this.camY) * this.zoom + this.cssH / 2];
+  }
+
+  // ————— dessin principal —————
+
+  draw(m: Match, dt: number) {
+    const ctx = this.ctx;
+    this.updateCamera(m, dt);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = '#2f7d3f';
+    ctx.fillRect(0, 0, this.cssW, this.cssH);
+
+    const z = this.zoom * this.dpr;
+    ctx.setTransform(z, 0, 0, z, (this.cssW / 2 - this.camX * this.zoom) * this.dpr, (this.cssH / 2 - this.camY * this.zoom) * this.dpr);
+    this.drawPitch();
+    this.drawGoal(0, -1);
+
+    // ombres, marqueur du joueur contrôlé, trajectoire
+    for (const p of m.all) this.shadow(p.x, p.y, 13, 4.5, 0.3);
+    const b = m.ball;
+    const s = clamp(1 - b.z / 160, 0.45, 1);
+    this.shadow(b.x, b.y, BALL_R * s, 2.6 * s, 0.32 * s);
+    if (m.state === 'play' || m.state === 'restart') this.drawMarker(m.human);
+    this.drawTrail(m);
+
+    // personnages et ballon triés par profondeur
+    const items: { y: number; draw: () => void }[] = [];
+    for (const p of m.all) items.push({ y: p.y, draw: () => this.drawPlayer(p, m) });
+    items.push({ y: b.y + (b.holder ? 2 : 0), draw: () => this.drawBall(m) });
+    for (const [fx, fy] of [[0, 0], [W, 0], [0, H], [W, H]] as const) {
+      items.push({ y: fy, draw: () => this.sprite('flag', fx - 1, fy, false, 0) });
+    }
+    items.sort((a, c) => a.y - c.y);
+    for (const it of items) it.draw();
+
+    this.drawGoal(H, 1);
+    if (m.charging) this.drawPower(m);
+
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.drawHud(m);
+  }
+
+  private shadow(x: number, y: number, rx: number, ry: number, a: number) {
+    const ctx = this.ctx;
+    ctx.fillStyle = `rgba(14,30,20,${a})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private sprite(name: string, x: number, y: number, flip: boolean, rot: number) {
+    const f = this.atlas.frames[name];
+    if (!f) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y);
+    if (rot) ctx.rotate(rot);
+    ctx.scale(flip ? -SPRITE_SCALE : SPRITE_SCALE, SPRITE_SCALE);
+    ctx.drawImage(this.atlas.img, f.x, f.y, f.w, f.h, -f.px, -f.py, f.w, f.h);
+    ctx.restore();
+  }
+
+  // ————— terrain —————
+
+  private drawPitch() {
+    const ctx = this.ctx;
+    const band = 84;
+    for (let y = -MARGIN - band * 2; y < H + MARGIN + band; y += band) {
+      ctx.fillStyle = Math.floor(y / band) % 2 === 0 ? '#3f9e51' : '#48aa5b';
+      ctx.fillRect(-MARGIN - 400, y, W + 2 * MARGIN + 800, band);
+    }
+    ctx.fillStyle = 'rgba(14,40,22,0.22)';
+    ctx.fillRect(-MARGIN - 400, -MARGIN - 400, MARGIN + 400, H + 2 * MARGIN + 800);
+    ctx.fillRect(W, -MARGIN - 400, MARGIN + 400, H + 2 * MARGIN + 800);
+    ctx.fillRect(0, -MARGIN - 400, W, MARGIN + 400);
+    ctx.fillRect(0, H, W, MARGIN + 400);
+
+    ctx.strokeStyle = LINE;
+    ctx.fillStyle = LINE;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(0, 0, W, H);
+    ctx.beginPath();
+    ctx.moveTo(0, H / 2);
+    ctx.lineTo(W, H / 2);
+    ctx.stroke();
+    this.circle(W / 2, H / 2, CIRCLE_R);
+    this.dot(W / 2, H / 2, 4);
+
+    const cx = W / 2;
+    ctx.strokeRect(cx - PEN_W / 2, 0, PEN_W, PEN_D);
+    ctx.strokeRect(cx - BOX_W / 2, 0, BOX_W, BOX_D);
+    ctx.strokeRect(cx - PEN_W / 2, H - PEN_D, PEN_W, PEN_D);
+    ctx.strokeRect(cx - BOX_W / 2, H - BOX_D, BOX_W, BOX_D);
+    this.dot(cx, SPOT_D, 3.5);
+    this.dot(cx, H - SPOT_D, 3.5);
+    const a = Math.asin((PEN_D - SPOT_D) / CIRCLE_R);
+    ctx.beginPath();
+    ctx.arc(cx, SPOT_D, CIRCLE_R, a, Math.PI - a);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, H - SPOT_D, CIRCLE_R, Math.PI + a, Math.PI * 2 - a);
+    ctx.stroke();
+    const r = 16;
+    const corners: [number, number, number, number][] = [
+      [0, 0, 0, Math.PI / 2],
+      [W, 0, Math.PI / 2, Math.PI],
+      [0, H, -Math.PI / 2, 0],
+      [W, H, Math.PI, Math.PI * 1.5],
+    ];
+    for (const [x, y, s, e] of corners) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, s, e);
+      ctx.stroke();
+    }
+  }
+
+  private circle(x: number, y: number, r: number) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  private dot(x: number, y: number, r: number) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /** But en 3/4 : filet, poteaux et transversale relevés de BAR_Z. */
+  private drawGoal(lineY: number, out: number) {
+    const ctx = this.ctx;
+    const cx = W / 2;
+    const half = GOAL_W / 2;
+    const bar = BAR_Z * Z_PROJ;
+    const back = lineY + out * GOAL_DEPTH;
+    const top = Math.min(lineY - bar, back - bar);
+    const bottom = Math.max(lineY, back);
+    ctx.fillStyle = 'rgba(27,35,64,0.22)';
+    ctx.fillRect(cx - half, top, GOAL_W, bottom - top);
+    ctx.fillStyle = this.net;
+    ctx.fillRect(cx - half, top, GOAL_W, bottom - top);
+
+    const frame = (draw: () => void, w: number, color: string) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      draw();
+      ctx.stroke();
+    };
+    const posts = () => {
+      ctx.moveTo(cx - half, back);
+      ctx.lineTo(cx - half, back - bar);
+      ctx.lineTo(cx + half, back - bar);
+      ctx.lineTo(cx + half, back);
+    };
+    frame(posts, 2, 'rgba(255,255,255,0.7)');
+    const front = () => {
+      ctx.moveTo(cx - half, lineY);
+      ctx.lineTo(cx - half, lineY - bar);
+      ctx.lineTo(cx + half, lineY - bar);
+      ctx.lineTo(cx + half, lineY);
+    };
+    frame(front, 7, INK);
+    frame(front, 4, '#ffffff');
+    ctx.lineCap = 'butt';
+  }
+
+  // ————— personnages —————
+
+  private drawMarker(p: Player) {
+    const ctx = this.ctx;
+    ctx.strokeStyle = ACCENT;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, 16, 6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  private drawPlayer(p: Player, m: Match) {
+    const T = p.team.side;
+    let name: string;
+    let flip = false;
+    let rot = 0;
+    let bob = 0;
+    let y = p.y;
+
+    if (p.role === 'GK') {
+      if (p.state === 'dive') {
+        name = `gk${T}_diveR`;
+        flip = p.vx < 0;
+        y -= 12;
+      } else if (m.ball.holder === p || p.state === 'hold') {
+        name = `gk${T}_catch`;
+      } else {
+        name = `gk${T}_${p.fy > 0 ? 'down' : 'up'}`;
+        if (p.speed > 18) bob = -Math.abs(Math.sin(p.animT * Math.PI * 2)) * 2;
+      }
+    } else if (p.state === 'slide') {
+      if (Math.abs(p.fx) > Math.abs(p.fy)) {
+        name = `${T}_slide_right`;
+        flip = p.fx < 0;
+      } else {
+        name = `${T}_slide_down`;
+      }
+      y -= 10;
+    } else if (p.state === 'down') {
+      name = `${T}_fall`;
+      y -= 12;
+    } else if (p.state === 'celebrate') {
+      name = `${T}_celebrate${Math.floor(p.stateT * 5) % 2}`;
+      bob = -Math.abs(Math.sin(p.stateT * 10)) * 6;
+    } else {
+      const side = Math.abs(p.fx) > Math.abs(p.fy) * 1.05;
+      const dir = side ? (p.fx > 0 ? 'right' : 'left') : p.fy > 0 ? 'down' : 'up';
+      name = `${T}_v${p.variant}_${dir}`;
+      if (p.speed > 18) {
+        // une seule image par direction : rebond, et miroir ou balancement pour la foulée
+        const s = Math.sin(p.animT * Math.PI * 2);
+        bob = -Math.abs(s) * 2.6;
+        if (side) rot = s * 0.07;
+        else flip = s < 0;
+      }
+    }
+    this.sprite(name, p.x, y + bob, flip, rot);
+  }
+
+  private drawBall(m: Match) {
+    const b = m.ball;
+    const frame = Math.floor(b.roll / 9) % 4;
+    this.sprite(`ball${frame}`, b.x, b.y - b.z * Z_PROJ - BALL_R, false, 0);
+  }
+
+  private drawTrail(m: Match) {
+    const ctx = this.ctx;
+    const n = m.trail.length;
+    for (let i = 0; i < n; i += 2) {
+      const t = m.trail[i];
+      ctx.fillStyle = `rgba(255,255,255,${0.15 + (0.55 * i) / n})`;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y - t.z * Z_PROJ - BALL_R, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawPower(m: Match) {
+    const ctx = this.ctx;
+    const p = m.human;
+    const x = p.x - 20;
+    const y = p.y - 62;
+    ctx.fillStyle = INK;
+    this.roundRect(x - 2, y - 2, 44, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = ACCENT;
+    this.roundRect(x, y, Math.max(6, 40 * m.chargePower), 6, 3);
+    ctx.fill();
+  }
+
+  // ————— interface —————
+
+  private roundRect(x: number, y: number, w: number, h: number, r: number) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  }
+
+  private text(s: string, x: number, y: number, font: string, color: string, align: CanvasTextAlign = 'left', stroke = 0) {
+    const ctx = this.ctx;
+    ctx.font = font;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    if (stroke) {
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = stroke;
+      ctx.strokeStyle = INK;
+      ctx.strokeText(s, x, y);
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(s, x, y);
+  }
+
+  private drawHud(m: Match) {
+    const ctx = this.ctx;
+    const A = m.teamA;
+    const B = m.teamB;
+
+    // tableau d'affichage
+    const x = 16;
+    const y = 16;
+    const h = 40;
+    const cells: [string, string, string, number][] = [
+      [A.short, A.color, '#fff', 64],
+      [`${A.score} – ${B.score}`, '#fff', INK, 74],
+      [B.short, B.color, '#fff', 64],
+      [`${Math.min(90, Math.floor((m.clock / TUNING.matchSeconds) * 90))}'`, INK, '#fff', 56],
+    ];
+    const total = cells.reduce((s, c) => s + c[3], 0);
+    ctx.fillStyle = '#0E1428';
+    this.roundRect(x - 3, y - 3, total + 6, h + 6, 12);
+    ctx.fill();
+    ctx.save();
+    this.roundRect(x, y, total, h, 10);
+    ctx.clip();
+    let cx = x;
+    for (const [label, bg, fg, w] of cells) {
+      ctx.fillStyle = bg;
+      ctx.fillRect(cx, y, w, h);
+      this.text(label, cx + w / 2, y + h / 2 + 1, `22px ${DISPLAY}`, fg, 'center');
+      cx += w;
+    }
+    ctx.restore();
+
+    this.drawMinimap(m);
+
+    // aide
+    if (m.state !== 'title') {
+      const help = 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause et réglages';
+      ctx.font = `800 13px ${UI}`;
+      const tw = ctx.measureText(help).width;
+      ctx.fillStyle = 'rgba(27,35,64,0.72)';
+      this.roundRect(16, this.cssH - 40, tw + 24, 26, 13);
+      ctx.fill();
+      this.text(help, 28, this.cssH - 27, `800 13px ${UI}`, '#fff');
+    }
+
+    // messages
+    const cxs = this.cssW / 2;
+    if (m.state === 'goal') {
+      const t = m.stateT;
+      const s = 1 + Math.max(0, 0.4 - t) * 1.5;
+      ctx.save();
+      ctx.translate(cxs, this.cssH * 0.38);
+      ctx.rotate(-0.08);
+      ctx.scale(s, s);
+      this.text('BUT !', 0, 0, `120px ${DISPLAY}`, ACCENT, 'center', 16);
+      ctx.restore();
+      this.text(`${m.lastScorer!.name} marque`, cxs, this.cssH * 0.38 + 90, `800 22px ${UI}`, '#fff', 'center', 6);
+    } else if (m.messageT > 0 && m.state !== 'end' && m.state !== 'title') {
+      this.text(m.message, cxs, this.cssH * 0.22, `44px ${DISPLAY}`, '#fff', 'center', 10);
+    }
+
+    if (m.state === 'title') this.drawTitle(m);
+    if (m.state === 'end') this.drawEnd(m);
+  }
+
+  private drawMinimap(m: Match) {
+    const ctx = this.ctx;
+    const mw = 78;
+    const mh = 120;
+    const x = this.cssW - mw - 20;
+    const y = this.cssH - mh - 20;
+    ctx.fillStyle = 'rgba(27,35,64,0.8)';
+    this.roundRect(x - 8, y - 8, mw + 16, mh + 16, 10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, mw, mh);
+    ctx.beginPath();
+    ctx.moveTo(x, y + mh / 2);
+    ctx.lineTo(x + mw, y + mh / 2);
+    ctx.stroke();
+    const sx = mw / W;
+    const sy = mh / H;
+    for (const p of m.all) {
+      ctx.fillStyle = p === m.human ? ACCENT : p.team.color;
+      ctx.beginPath();
+      ctx.arc(x + p.x * sx, y + p.y * sy, p === m.human ? 3.2 : 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(x + clamp(m.ball.x, 0, W) * sx, y + clamp(m.ball.y, 0, H) * sy, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private drawTitle(m: Match) {
+    const ctx = this.ctx;
+    const cx = this.cssW / 2;
+    const cy = this.cssH / 2;
+    ctx.fillStyle = 'rgba(27,35,64,0.62)';
+    ctx.fillRect(0, 0, this.cssW, this.cssH);
+    ctx.save();
+    ctx.translate(cx, cy - 90);
+    ctx.rotate(-0.05);
+    this.text('CRAMPONS', 0, 0, `110px ${DISPLAY}`, ACCENT, 'center', 14);
+    ctx.restore();
+    this.text(`${m.teamA.name} (vous)  contre  ${m.teamB.name}`, cx, cy + 10, `900 22px ${UI}`, '#fff', 'center');
+    const lines = [
+      'Flèches ou ZQSD : courir',
+      'Espace, appui court : passe · appui long : tir · sans ballon : tacle glissé',
+      'Juste après un tir, les flèches donnent de l’effet (côté = courbe, avant/arrière = plongeant/relevé)',
+      'Échap : pause et réglages en direct',
+    ];
+    lines.forEach((l, i) => this.text(l, cx, cy + 56 + i * 26, `800 16px ${UI}`, '#C9D2EE', 'center'));
+    if (Math.floor(performance.now() / 500) % 2 === 0) {
+      this.text('Espace ou bouton A pour jouer', cx, cy + 190, `30px ${DISPLAY}`, '#fff', 'center', 8);
+    }
+  }
+
+  private drawEnd(m: Match) {
+    const ctx = this.ctx;
+    const cx = this.cssW / 2;
+    const cy = this.cssH / 2;
+    ctx.fillStyle = 'rgba(27,35,64,0.62)';
+    ctx.fillRect(0, 0, this.cssW, this.cssH);
+    this.text('Fin du match', cx, cy - 70, `64px ${DISPLAY}`, ACCENT, 'center', 12);
+    this.text(`${m.teamA.name}  ${m.teamA.score} – ${m.teamB.score}  ${m.teamB.name}`, cx, cy + 4, `900 28px ${UI}`, '#fff', 'center', 6);
+    if (m.stateT > 1) this.text('Espace pour rejouer', cx, cy + 70, `26px ${DISPLAY}`, '#fff', 'center', 8);
+  }
+}
