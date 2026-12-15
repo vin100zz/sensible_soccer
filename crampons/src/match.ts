@@ -1,11 +1,20 @@
 import { aiTakeRestart, bestPassTarget, kickoffSpot, updateTeamAI } from './ai';
+import type { Atlas } from './assets';
 import { BALL_R, BAR_Z, BOX_D, BOX_W, GOAL_W, PITCH_H, PITCH_W, TUNING } from './config';
+import type { Club } from './data';
 import { Ball, Player, Role, Team } from './entities';
 import { Input } from './input';
+import { paintAtlas, pickAwayKit, pickKeeperColor } from './kits';
 import { clamp, dist, lerp, norm } from './math';
 
-export type MatchState = 'title' | 'play' | 'restart' | 'goal' | 'end';
+export type MatchState = 'play' | 'restart' | 'goal' | 'end';
 export type RestartKind = 'kickoff' | 'throw' | 'corner' | 'goalkick';
+
+function rotate([x, y]: [number, number], a: number): [number, number] {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [x * c - y * s, x * s + y * c];
+}
 
 export interface Restart {
   kind: RestartKind;
@@ -40,13 +49,20 @@ const RESTART_LABEL: Record<RestartKind, string> = {
   goalkick: 'Six mètres',
 };
 
+/** Apparence stable d'un joueur (cheveux, peau), tirée de son nom. */
+function lookOf(name: string) {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+  return (h >>> 0) % 4;
+}
+
 export class Match {
-  state: MatchState = 'title';
+  state: MatchState = 'restart';
   stateT = 0;
   clock = 0;
   ball = new Ball();
-  teamA = new Team('A', 'AS Tomate', 'ATO', '#E2362F', true, true);
-  teamB = new Team('B', 'Stade Marinière', 'SMA', '#2E6CD6', false, false);
+  teamA: Team;
+  teamB: Team;
   all: Player[] = [];
   human: Player;
   message = '';
@@ -58,21 +74,41 @@ export class Match {
   trailOn = false;
   restart: Restart | null = null;
   lastScorer: Team | null = null;
+  /** receveur de la dernière passe, qui va au-devant du ballon */
+  passTarget: Player | null = null;
+  /** buteur du dernier but (vide sur but contre son camp) */
+  scorerName = '';
+  /** liste des buts, pour l'écran de fin */
+  goals: { team: Team; name: string; minute: number }[] = [];
   private switchCooldown = 0;
 
-  constructor(private input: Input) {
+  /** l'équipe du joueur reçoit : elle garde sa tenue domicile */
+  constructor(
+    private input: Input,
+    atlas: Atlas,
+    clubA: Club,
+    clubB: Club,
+  ) {
+    const kitA = clubA.home;
+    const kitB = pickAwayKit(kitA, clubB);
+    const gkA = pickKeeperColor([kitA.colors[0], kitB.colors[0], kitA.shorts]);
+    const gkB = pickKeeperColor([kitA.colors[0], kitB.colors[0], kitB.shorts, gkA]);
+    this.teamA = new Team('A', clubA, kitA, gkA, true, true);
+    this.teamB = new Team('B', clubB, kitB, gkB, false, false);
     this.teamA.opponent = this.teamB;
     this.teamB.opponent = this.teamA;
     for (const team of [this.teamA, this.teamB]) {
+      team.atlas = paintAtlas(atlas, team.kit, team.keeperColor);
       FORMATION.forEach((f, i) => {
-        const variant = (i * (team.side === 'A' ? 3 : 1) + (team.side === 'A' ? 1 : 2)) % 4;
-        team.players.push(new Player(team, i, f.role, variant, { x: f.x, d: f.d }));
+        const info = team.club.players[i];
+        // la formation est donnée vu de son propre but : on la retourne pour l'équipe du haut
+        const x = team.up ? f.x : 1 - f.x;
+        team.players.push(new Player(team, i, f.role, lookOf(info.name), { x, d: f.d }, info));
       });
     }
     this.all = [...this.teamA.players, ...this.teamB.players];
     this.human = this.teamA.players[9];
-    this.kickoff(this.teamA);
-    this.state = 'title';
+    this.startMatch();
   }
 
   // ————— états —————
@@ -84,11 +120,7 @@ export class Match {
     const inp = this.input;
 
     switch (this.state) {
-      case 'title':
-        if (inp.firePressed) this.startMatch();
-        break;
       case 'end':
-        if (inp.firePressed && this.stateT > 1) this.startMatch();
         break;
       case 'goal':
         for (const p of this.all) {
@@ -107,10 +139,11 @@ export class Match {
     }
   }
 
-  private startMatch() {
+  startMatch() {
     this.teamA.score = 0;
     this.teamB.score = 0;
     this.clock = 0;
+    this.goals = [];
     this.kickoff(Math.random() < 0.5 ? this.teamA : this.teamB);
   }
 
@@ -149,6 +182,7 @@ export class Match {
   possession(): Team | null {
     const b = this.ball;
     if (b.holder) return b.holder.team;
+    if (b.dribbler) return b.dribbler.team;
     const lt = b.lastTouch;
     if (lt && b.touchAge < 0.7 && dist(lt.x, lt.y, b.x, b.y) < 45) return lt.team;
     return null;
@@ -157,6 +191,7 @@ export class Match {
   carrier(): Player | null {
     const b = this.ball;
     if (b.holder) return b.holder;
+    if (b.dribbler) return b.dribbler;
     return this.possession() ? b.lastTouch : null;
   }
 
@@ -186,8 +221,9 @@ export class Match {
       return;
     }
 
-    const slow = this.charging ? 0.8 : this.hasBall(p) ? TUNING.dribbleSlow : 1;
-    const sp = TUNING.playerSpeed * slow;
+    const owns = b.dribbler === p;
+    const slow = this.charging ? 0.8 : owns ? TUNING.dribbleSlow : 1;
+    const sp = p.topSpeed * slow;
     p.steer(inp.dx * sp, inp.dy * sp, dt);
     if (inp.moving) p.face(inp.dx, inp.dy);
 
@@ -195,7 +231,7 @@ export class Match {
     const d = dist(p.x, p.y, b.x, b.y);
 
     if (inp.firePressed) {
-      if (d < 26 && b.z < 22) {
+      if (owns || (d < 26 && b.z < 22 && !b.holder)) {
         this.charging = true;
         this.chargeT = 0;
       } else if (d < 36 && b.z >= 22 && b.z < 75) {
@@ -208,7 +244,7 @@ export class Match {
 
     if (this.charging) {
       this.chargeT += dt;
-      if (d > 34) {
+      if (!owns && d > 34) {
         this.charging = false;
       } else if (inp.fireReleased || this.chargeT >= TUNING.chargeTime) {
         this.charging = false;
@@ -216,11 +252,35 @@ export class Match {
           this.passTo(p, bestPassTarget(this, p, [ax, ay]), ax, ay);
         } else {
           const power = clamp((this.chargeT - TUNING.tapTime) / (TUNING.chargeTime - TUNING.tapTime), 0.15, 1);
-          this.shoot(p, ax, ay, power);
-          this.aftertouch = { p, dx: ax, dy: ay, t: 0 };
+          const [sx, sy] = this.aimAssist(p, ax, ay);
+          this.shoot(p, sx, sy, power, 0, 0.5);
+          this.aftertouch = { p, dx: sx, dy: sy, t: 0 };
         }
       }
     }
+  }
+
+  /** Tir vers le but adverse : la direction est ramenée vers le cadre si elle en est proche. */
+  private aimAssist(p: Player, dx: number, dy: number): [number, number] {
+    const t = p.team;
+    const gx = PITCH_W / 2;
+    const gy = t.targetGoalY;
+    const [nx, ny] = norm(gx - p.x, gy - p.y);
+    const along = dx * nx + dy * ny;
+    if (along < 0.6 || dist(p.x, p.y, gx, gy) > 560) return [dx, dy];
+    // point visé sur la ligne de but, gardé à l'intérieur des poteaux
+    const ty = gy - p.y;
+    if (Math.abs(dy) < 0.05) return [dx, dy];
+    const tHit = ty / dy;
+    const hx = p.x + dx * tHit;
+    const inside = clamp(hx, gx - GOAL_W / 2 + 14, gx + GOAL_W / 2 - 14);
+    const k = 0.65;
+    return norm(lerp(hx, inside, k) - p.x, gy - p.y);
+  }
+
+  /** minute de jeu affichée, de 1 à 90 */
+  get minute() {
+    return Math.min(90, Math.floor((this.clock / TUNING.matchSeconds) * 90) + 1);
   }
 
   get chargePower() {
@@ -228,8 +288,7 @@ export class Match {
   }
 
   hasBall(p: Player) {
-    const b = this.ball;
-    return b.lastTouch === p && b.touchAge < 0.5 && dist(p.x, p.y, b.x, b.y) < 40;
+    return this.ball.dribbler === p;
   }
 
   /** Passe le contrôle au coéquipier le mieux placé pour aller chercher le ballon. */
@@ -267,6 +326,7 @@ export class Match {
   kick(p: Player, vx: number, vy: number, vz: number, spin = 0) {
     const b = this.ball;
     b.holder = null;
+    b.dribbler = null;
     b.vx = vx;
     b.vy = vy;
     b.vz = vz;
@@ -279,6 +339,12 @@ export class Match {
 
   passTo(p: Player, target: Player | null, dx: number, dy: number, lofted = false) {
     const b = this.ball;
+    this.passTarget = target;
+    // sur une passe de l'humain, le contrôle passe au receveur
+    if (target && p.team.human && target.role !== 'GK') {
+      this.human = target;
+      this.switchCooldown = 0.6;
+    }
     let tx = b.x + dx * 260;
     let ty = b.y + dy * 260;
     if (target) {
@@ -287,7 +353,9 @@ export class Match {
       ty = target.y + target.vy * t * 0.8;
     }
     const d = dist(b.x, b.y, tx, ty);
-    const [nx, ny] = norm(tx - b.x, ty - b.y);
+    // précision selon la passe : jusqu'à ±6° pour un piètre passeur
+    const err = (1 - p.stat('pas')) * 0.1 * (Math.random() - 0.5);
+    const [nx, ny] = rotate(norm(tx - b.x, ty - b.y), err);
     if (lofted || d > 380) {
       const sp = clamp(d * 0.95, 300, 600);
       const flight = d / sp;
@@ -298,9 +366,12 @@ export class Match {
     }
   }
 
-  shoot(p: Player, dx: number, dy: number, power: number, spin = 0) {
-    const sp = lerp(TUNING.shotMin, TUNING.shotMax, power);
-    this.kick(p, dx * sp, dy * sp, 60 + power * TUNING.shotLift, spin);
+  /** Tir : puissance selon la frappe de loin, précision selon la finition. errScale < 1 pour l'humain. */
+  shoot(p: Player, dx: number, dy: number, power: number, spin = 0, errScale = 1) {
+    const sp = lerp(TUNING.shotMin, TUNING.shotMax, power) * (0.9 + 0.15 * p.stat('lon'));
+    const err = (1 - p.stat('fin')) * 0.16 * (Math.random() - 0.5) * errScale * (0.5 + power);
+    const [sx, sy] = rotate([dx, dy], err);
+    this.kick(p, sx * sp, sy * sp, 60 + power * TUNING.shotLift, spin);
     this.trailOn = true;
   }
 
@@ -324,9 +395,11 @@ export class Match {
     // tacles glissés : le ballon part, l'adversaire touché tombe
     for (const p of this.all) {
       if (p.state !== 'slide' || p.stateT > 0.42) continue;
-      if (dist(p.x, p.y, b.x, b.y) < 20 && b.z < 16 && p.touchCooldown <= 0) {
+      if (dist(p.x, p.y, b.x, b.y) < 20 && b.z < 16 && p.touchCooldown <= 0 && b.dribbler?.team !== p.team) {
         const sp = 230 + Math.random() * 90;
+        const loser = b.dribbler;
         this.kick(p, p.fx * sp + (Math.random() - 0.5) * 80, p.fy * sp + (Math.random() - 0.5) * 80, 40);
+        if (loser) loser.touchCooldown = 0.5;
         this.trailOn = false;
       }
       for (const q of p.team.opponent.players) {
@@ -334,19 +407,23 @@ export class Match {
           q.setState('down');
           q.vx = p.vx * 0.4;
           q.vy = p.vy * 0.4;
+          if (b.dribbler === q) this.loseBall(q);
           if (q === this.human) this.charging = false;
         }
       }
     }
+    if (b.dribbler && b.dribbler.state !== 'run') this.loseBall(b.dribbler);
 
     // gardiens : arrêt ou parade dans leur surface
     for (const k of [this.teamA.keeper, this.teamB.keeper]) {
-      if ((k.state !== 'run' && k.state !== 'dive') || k.touchCooldown > 0) continue;
-      const reach = k.state === 'dive' ? 26 : 18;
+      if ((k.state !== 'run' && k.state !== 'dive') || k.touchCooldown > 0 || b.dribbler?.team === k.team) continue;
+      const reach = k.state === 'dive' ? 24 + 4 * k.stat('ref') : 14 + 6 * k.stat('one');
       const depth = Math.abs(b.y - k.team.ownGoalY);
       if (depth > 270 || Math.abs(b.x - PITCH_W / 2) > 330) continue;
       if (dist(k.x, k.y - (k.state === 'dive' ? 10 : 0), b.x, b.y) < reach && b.z < BAR_Z + 8) {
-        if (b.speed > 560 && Math.random() < 0.4) {
+        if (b.dribbler) this.loseBall(b.dribbler);
+        // un tir appuyé est parfois repoussé plutôt que capté, moins souvent par un gardien sûr
+        if (b.speed > 520 && Math.random() < 0.6 - 0.4 * k.stat('han')) {
           this.kick(k, -b.vx * 0.25 + (Math.random() - 0.5) * 360, -b.vy * 0.35, 70);
           k.touchCooldown = 0.5;
           this.trailOn = false;
@@ -363,38 +440,97 @@ export class Match {
       }
     }
 
-    // au pied : seul le joueur le plus proche touche le ballon
+    if (b.dribbler) {
+      this.contestBall();
+      return;
+    }
+
+    // ballon libre : le joueur le plus proche le contrôle s'il n'arrive pas trop vite
     if (b.z > 14) return;
     let best: Player | null = null;
-    let bd = 15;
+    let bd = Infinity;
     for (const p of this.all) {
       if (p.state !== 'run' || p.touchCooldown > 0) continue;
       const d = dist(p.x, p.y, b.x, b.y);
-      if (d < bd) {
+      const reach = 13 + 5 * p.stat('fir');
+      if (d < reach && d < bd) {
         bd = d;
         best = p;
       }
     }
     if (!best) return;
     const p = best;
-    if (p === this.human && this.charging) {
-      // pendant la charge du tir, le ballon reste au pied
-      b.x = p.x + p.fx * 10;
-      b.y = p.y + p.fy * 8;
-      b.vx = p.vx;
-      b.vy = p.vy;
+    const rel = Math.hypot(b.vx - p.vx, b.vy - p.vy);
+    const control = TUNING.controlSpeed * (0.8 + 0.45 * p.stat('fir') + 0.15 * p.stat('tec'));
+    if (rel < control || (p === this.human && this.charging)) {
+      this.takeBall(p);
     } else {
-      b.vx = p.vx * TUNING.touchPush + p.fx * 25;
-      b.vy = p.vy * TUNING.touchPush + p.fy * 25;
-      b.x = p.x + p.fx * 11;
-      b.y = p.y + p.fy * 9;
-      p.touchCooldown = 0.14;
+      // trop vite : le ballon rebondit sur le joueur et repart amorti
+      const [nx, ny] = norm(b.x - p.x, b.y - p.y);
+      const vn = b.vx * nx + b.vy * ny;
+      if (vn < 0) {
+        b.vx -= 1.5 * vn * nx;
+        b.vy -= 1.5 * vn * ny;
+      }
+      b.vx = b.vx * 0.45 + p.vx * 0.5;
+      b.vy = b.vy * 0.45 + p.vy * 0.5;
+      b.vz = Math.max(b.vz, 40);
+      b.spin = 0;
+      p.touchCooldown = 0.25;
+      this.trailOn = false;
+      this.touch(p);
     }
+  }
+
+  private takeBall(p: Player) {
+    const b = this.ball;
+    this.passTarget = null;
+    b.dribbler = p;
     b.z = 0;
     b.vz = 0;
     b.spin = 0;
     this.trailOn = false;
     this.touch(p);
+  }
+
+  /** Le porteur perd le ballon : il roule un peu dans sa direction. */
+  private loseBall(p: Player) {
+    const b = this.ball;
+    if (b.dribbler !== p) return;
+    b.dribbler = null;
+    b.vx = p.vx * 0.6 + p.fx * 30;
+    b.vy = p.vy * 0.6 + p.fy * 30;
+    p.touchCooldown = 0.45;
+    if (p === this.human) this.charging = false;
+  }
+
+  /** Récupération au contact : un adversaire qui arrive sur le ballon tente de le prendre. */
+  private contestBall() {
+    const b = this.ball;
+    const owner = b.dribbler!;
+    for (const q of owner.team.opponent.players) {
+      if (q.state !== 'run' || q.touchCooldown > 0 || q.stealT > 0) continue;
+      if (dist(q.x, q.y, b.x, b.y) > 12 + 4 * q.stat('tck') && dist(q.x, q.y, owner.x, owner.y) > 13) continue;
+      q.stealT = 0.45;
+      // tacle et force du défenseur contre dribble, agilité et force du porteur
+      const odds =
+        (0.32 + 0.4 * (q.stat('tck') - owner.stat('dri')) + 0.18 * (q.stat('str') - owner.stat('str')) - 0.12 * owner.stat('agi') + 0.1) *
+        TUNING.standTackle;
+      // le joueur humain qui protège le ballon (immobile ou en charge) est un peu plus dur à déposséder
+      const shield = owner === this.human ? 0.85 : 1;
+      if (Math.random() < clamp(odds * shield, 0.06, 0.85)) {
+        owner.touchCooldown = 0.55;
+        if (owner === this.human) this.charging = false;
+        this.takeBall(q);
+        // petit coup d'épaule : le porteur dépossédé est ralenti
+        owner.vx *= 0.3;
+        owner.vy *= 0.3;
+        return;
+      }
+      q.touchCooldown = 0.3;
+      q.vx *= 0.4;
+      q.vy *= 0.4;
+    }
   }
 
   private separate() {
@@ -440,6 +576,7 @@ export class Match {
     if (prevY <= PITCH_H && b.y > PITCH_H && inMouth) return this.goal(this.teamB, 1);
 
     const lt = b.lastTouch;
+    if (b.dribbler && (b.x < -BALL_R || b.x > PITCH_W + BALL_R || b.y < -BALL_R || b.y > PITCH_H + BALL_R)) b.dribbler = null;
     if (b.x < -BALL_R || b.x > PITCH_W + BALL_R) {
       const team = lt ? lt.team.opponent : this.teamA;
       this.startRestart('throw', team, clamp(b.x, 0, PITCH_W), clamp(b.y, 30, PITCH_H - 30));
@@ -465,11 +602,14 @@ export class Match {
     scorer.score++;
     this.lastScorer = scorer;
     this.ball.inNet = side;
+    this.ball.dribbler = null;
     this.charging = false;
     this.aftertouch = null;
     this.setState('goal');
     this.say('BUT !', 2.6);
     for (const p of scorer.players) if (p.role !== 'GK' && p.state === 'run') p.setState('celebrate');
+    this.scorerName = this.ball.lastTouch?.team === scorer ? this.ball.lastTouch.info.name : '';
+    this.goals.push({ team: scorer, name: this.scorerName || 'c.s.c.', minute: this.minute });
   }
 
   kickoff(team: Team) {
@@ -524,7 +664,7 @@ export class Match {
       t.y = sy;
     }
     const [nx, ny] = norm(sx - t.x, sy - t.y);
-    const sp = Math.min(TUNING.playerSpeed * 1.2, d * 6);
+    const sp = Math.min(t.topSpeed * 1.2, d * 6);
     t.steer(nx * sp, ny * sp, dt);
     t.face(r.ix, r.iy);
     updateTeamAI(this, this.teamA, dt);

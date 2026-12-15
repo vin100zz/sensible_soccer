@@ -19,7 +19,9 @@ import {
   TUNING,
   Z_PROJ,
 } from './config';
-import type { Player } from './entities';
+import { drawLogo, GameData } from './data';
+import type { Player, Team } from './entities';
+import { hexToRgb, luminance } from './kits';
 import type { Match } from './match';
 import { clamp } from './math';
 
@@ -42,6 +44,7 @@ export class Renderer {
   constructor(
     private canvas: HTMLCanvasElement,
     private atlas: Atlas,
+    private data: GameData,
   ) {
     this.ctx = canvas.getContext('2d')!;
     this.net = this.makeNetPattern();
@@ -98,8 +101,14 @@ export class Renderer {
 
   // ————— dessin principal —————
 
-  draw(m: Match, dt: number) {
+  draw(m: Match | null, dt: number) {
     const ctx = this.ctx;
+    if (!m) {
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.fillStyle = '#1B2340';
+      ctx.fillRect(0, 0, this.cssW, this.cssH);
+      return;
+    }
     this.updateCamera(m, dt);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = '#2f7d3f';
@@ -143,15 +152,16 @@ export class Renderer {
     ctx.fill();
   }
 
-  private sprite(name: string, x: number, y: number, flip: boolean, rot: number) {
+  private sprite(name: string, x: number, y: number, flip: boolean, rot: number, img: CanvasImageSource = this.atlas.img, size = 1) {
     const f = this.atlas.frames[name];
     if (!f) return;
     const ctx = this.ctx;
+    const s = SPRITE_SCALE * size;
     ctx.save();
     ctx.translate(x, y);
     if (rot) ctx.rotate(rot);
-    ctx.scale(flip ? -SPRITE_SCALE : SPRITE_SCALE, SPRITE_SCALE);
-    ctx.drawImage(this.atlas.img, f.x, f.y, f.w, f.h, -f.px, -f.py, f.w, f.h);
+    ctx.scale(flip ? -s : s, s);
+    ctx.drawImage(img, f.x, f.y, f.w, f.h, -f.px, -f.py, f.w, f.h);
     ctx.restore();
   }
 
@@ -275,7 +285,7 @@ export class Renderer {
   }
 
   private drawPlayer(p: Player, m: Match) {
-    const T = p.team.side;
+    const v = `v${p.variant}`;
     let name: string;
     let flip = false;
     let rot = 0;
@@ -284,33 +294,35 @@ export class Renderer {
 
     if (p.role === 'GK') {
       if (p.state === 'dive') {
-        name = `gk${T}_diveR`;
+        name = 'gk_diveR';
         flip = p.vx < 0;
         y -= 12;
       } else if (m.ball.holder === p || p.state === 'hold') {
-        name = `gk${T}_catch`;
+        name = 'gk_catch';
       } else {
-        name = `gk${T}_${p.fy > 0 ? 'down' : 'up'}`;
+        name = `gk_${p.fy > 0 ? 'down' : 'up'}`;
         if (p.speed > 18) bob = -Math.abs(Math.sin(p.animT * Math.PI * 2)) * 2;
       }
     } else if (p.state === 'slide') {
       if (Math.abs(p.fx) > Math.abs(p.fy)) {
-        name = `${T}_slide_right`;
+        name = `${v}_slide_right`;
         flip = p.fx < 0;
       } else {
-        name = `${T}_slide_down`;
+        name = `${v}_slide_down`;
       }
       y -= 10;
     } else if (p.state === 'down') {
-      name = `${T}_fall`;
+      name = `${v}_fall`;
       y -= 12;
     } else if (p.state === 'celebrate') {
-      name = `${T}_celebrate${Math.floor(p.stateT * 5) % 2}`;
+      // une seule pose de joie, en miroir une image sur deux
+      name = `${v}_celebrate0`;
+      flip = Math.floor(p.stateT * 5) % 2 === 1;
       bob = -Math.abs(Math.sin(p.stateT * 10)) * 6;
     } else {
       const side = Math.abs(p.fx) > Math.abs(p.fy) * 1.05;
       const dir = side ? (p.fx > 0 ? 'right' : 'left') : p.fy > 0 ? 'down' : 'up';
-      name = `${T}_v${p.variant}_${dir}`;
+      name = `${v}_${dir}`;
       if (p.speed > 18) {
         // une seule image par direction : rebond, et miroir ou balancement pour la foulée
         const s = Math.sin(p.animT * Math.PI * 2);
@@ -319,7 +331,9 @@ export class Renderer {
         else flip = s < 0;
       }
     }
-    this.sprite(name, p.x, y + bob, flip, rot);
+    // les grands paraissent un peu plus grands : ±10 % entre 165 et 200 cm
+    const size = clamp(1 + (p.info.h - 182) * 0.006, 0.9, 1.11);
+    this.sprite(name, p.x, y + bob, flip, rot, p.team.atlas ?? this.atlas.img, size);
   }
 
   private drawBall(m: Match) {
@@ -381,15 +395,17 @@ export class Renderer {
     const A = m.teamA;
     const B = m.teamB;
 
-    // tableau d'affichage
+    // tableau d'affichage : écusson, code et couleurs des clubs
     const x = 16;
     const y = 16;
     const h = 40;
-    const cells: [string, string, string, number][] = [
-      [A.short, A.color, '#fff', 64],
-      [`${A.score} – ${B.score}`, '#fff', INK, 74],
-      [B.short, B.color, '#fff', 64],
-      [`${Math.min(90, Math.floor((m.clock / TUNING.matchSeconds) * 90))}'`, INK, '#fff', 56],
+    ctx.font = `22px ${DISPLAY}`;
+    const codeW = (t: Team) => Math.max(64, ctx.measureText(t.short).width + 50);
+    const cells: [string, string, string, number, Team | null][] = [
+      [A.short, A.color, this.ink(A.color), codeW(A), A],
+      [`${A.score} – ${B.score}`, '#fff', INK, 74, null],
+      [B.short, B.color, this.ink(B.color), codeW(B), B],
+      [`${m.minute}'`, INK, '#fff', 56, null],
     ];
     const total = cells.reduce((s, c) => s + c[3], 0);
     ctx.fillStyle = '#0E1428';
@@ -399,19 +415,30 @@ export class Renderer {
     this.roundRect(x, y, total, h, 10);
     ctx.clip();
     let cx = x;
-    for (const [label, bg, fg, w] of cells) {
+    for (const [label, bg, fg, w, team] of cells) {
       ctx.fillStyle = bg;
       ctx.fillRect(cx, y, w, h);
-      this.text(label, cx + w / 2, y + h / 2 + 1, `22px ${DISPLAY}`, fg, 'center');
+      if (team) {
+        // écusson sur une pastille claire, à gauche du code
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.beginPath();
+        ctx.arc(cx + 20, y + h / 2, 15, 0, Math.PI * 2);
+        ctx.fill();
+        drawLogo(ctx, this.data, team.club, cx + 7, y + h / 2 - 13, 26);
+        this.text(label, cx + 36 + (w - 36) / 2, y + h / 2 + 1, `22px ${DISPLAY}`, fg, 'center');
+      } else {
+        this.text(label, cx + w / 2, y + h / 2 + 1, `22px ${DISPLAY}`, fg, 'center');
+      }
       cx += w;
     }
     ctx.restore();
 
+    this.drawNameTag(m);
     this.drawMinimap(m);
 
     // aide
-    if (m.state !== 'title') {
-      const help = 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause et réglages';
+    if (m.state !== 'end') {
+      const help = 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause';
       ctx.font = `800 13px ${UI}`;
       const tw = ctx.measureText(help).width;
       ctx.fillStyle = 'rgba(27,35,64,0.72)';
@@ -431,12 +458,12 @@ export class Renderer {
       ctx.scale(s, s);
       this.text('BUT !', 0, 0, `120px ${DISPLAY}`, ACCENT, 'center', 16);
       ctx.restore();
-      this.text(`${m.lastScorer!.name} marque`, cxs, this.cssH * 0.38 + 90, `800 22px ${UI}`, '#fff', 'center', 6);
-    } else if (m.messageT > 0 && m.state !== 'end' && m.state !== 'title') {
+      const who = m.scorerName ? `${m.scorerName} (${m.lastScorer!.name})` : `${m.lastScorer!.name}, contre son camp`;
+      this.text(who, cxs, this.cssH * 0.38 + 90, `800 22px ${UI}`, '#fff', 'center', 6);
+    } else if (m.messageT > 0 && m.state !== 'end') {
       this.text(m.message, cxs, this.cssH * 0.22, `44px ${DISPLAY}`, '#fff', 'center', 10);
     }
 
-    if (m.state === 'title') this.drawTitle(m);
     if (m.state === 'end') this.drawEnd(m);
   }
 
@@ -470,38 +497,58 @@ export class Renderer {
     ctx.fill();
   }
 
-  private drawTitle(m: Match) {
-    const ctx = this.ctx;
-    const cx = this.cssW / 2;
-    const cy = this.cssH / 2;
-    ctx.fillStyle = 'rgba(27,35,64,0.62)';
-    ctx.fillRect(0, 0, this.cssW, this.cssH);
-    ctx.save();
-    ctx.translate(cx, cy - 90);
-    ctx.rotate(-0.05);
-    this.text('CRAMPONS', 0, 0, `110px ${DISPLAY}`, ACCENT, 'center', 14);
-    ctx.restore();
-    this.text(`${m.teamA.name} (vous)  contre  ${m.teamB.name}`, cx, cy + 10, `900 22px ${UI}`, '#fff', 'center');
-    const lines = [
-      'Flèches ou ZQSD : courir',
-      'Espace, appui court : passe · appui long : tir · sans ballon : tacle glissé',
-      'Juste après un tir, les flèches donnent de l’effet (côté = courbe, avant/arrière = plongeant/relevé)',
-      'Échap : pause et réglages en direct',
-    ];
-    lines.forEach((l, i) => this.text(l, cx, cy + 56 + i * 26, `800 16px ${UI}`, '#C9D2EE', 'center'));
-    if (Math.floor(performance.now() / 500) % 2 === 0) {
-      this.text('Espace ou bouton A pour jouer', cx, cy + 190, `30px ${DISPLAY}`, '#fff', 'center', 8);
-    }
-  }
-
   private drawEnd(m: Match) {
     const ctx = this.ctx;
     const cx = this.cssW / 2;
     const cy = this.cssH / 2;
-    ctx.fillStyle = 'rgba(27,35,64,0.62)';
+    ctx.fillStyle = 'rgba(27,35,64,0.72)';
     ctx.fillRect(0, 0, this.cssW, this.cssH);
-    this.text('Fin du match', cx, cy - 70, `64px ${DISPLAY}`, ACCENT, 'center', 12);
-    this.text(`${m.teamA.name}  ${m.teamA.score} – ${m.teamB.score}  ${m.teamB.name}`, cx, cy + 4, `900 28px ${UI}`, '#fff', 'center', 6);
-    if (m.stateT > 1) this.text('Espace pour rejouer', cx, cy + 70, `26px ${DISPLAY}`, '#fff', 'center', 8);
+    this.text('Fin du match', cx, cy - 120, `64px ${DISPLAY}`, ACCENT, 'center', 12);
+    const A = m.teamA;
+    const B = m.teamB;
+    drawLogo(ctx, this.data, A.club, cx - 250, cy - 72, 64);
+    drawLogo(ctx, this.data, B.club, cx + 186, cy - 72, 64);
+    this.text(`${A.score} – ${B.score}`, cx, cy - 40, `56px ${DISPLAY}`, '#fff', 'center', 10);
+    this.text(A.name, cx - 218, cy + 12, `900 20px ${UI}`, '#fff', 'center', 6);
+    this.text(B.name, cx + 218, cy + 12, `900 20px ${UI}`, '#fff', 'center', 6);
+    // buteurs, chaque équipe de son côté
+    for (const [team, x, align] of [
+      [A, cx - 40, 'right'],
+      [B, cx + 40, 'left'],
+    ] as const) {
+      m.goals
+        .filter((g) => g.team === team)
+        .slice(0, 6)
+        .forEach((g, i) => this.text(`${g.name} ${g.minute}'`, x, cy + 48 + i * 22, `800 16px ${UI}`, '#C9D2EE', align));
+    }
+    if (m.stateT > 1) {
+      this.text('Espace : rejouer · Retour arrière : changer d’équipes', cx, cy + 200, `24px ${DISPLAY}`, '#fff', 'center', 8);
+    }
+  }
+
+  /** Texte lisible sur une couleur de club. */
+  private ink(bg: string) {
+    return luminance(hexToRgb(bg)) > 150 ? INK : '#fff';
+  }
+
+  /** Nom et numéro du joueur contrôlé, ou du porteur adverse, en bas au centre. */
+  private drawNameTag(m: Match) {
+    if (m.state !== 'play' && m.state !== 'restart') return;
+    const c = m.ball.dribbler ?? m.ball.holder;
+    const p = c && c.team !== m.teamA ? c : m.human;
+    const label = `${p.info.num}  ${p.info.name}`;
+    const ctx = this.ctx;
+    ctx.font = `20px ${DISPLAY}`;
+    const w = ctx.measureText(label).width + 36;
+    const x = this.cssW / 2 - w / 2;
+    const y = this.cssH - 86;
+    const bg = p.team.color;
+    ctx.fillStyle = '#0E1428';
+    this.roundRect(x - 3, y - 3, w + 6, 36, 12);
+    ctx.fill();
+    ctx.fillStyle = bg;
+    this.roundRect(x, y, w, 30, 10);
+    ctx.fill();
+    this.text(label, this.cssW / 2, y + 16, `20px ${DISPLAY}`, this.ink(bg), 'center');
   }
 }

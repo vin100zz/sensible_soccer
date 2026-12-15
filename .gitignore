@@ -2,3 +2,4 @@ node_modules/
 dist/
 # état local du hook de design, pas du code
 .impeccable/
+__pycache__/

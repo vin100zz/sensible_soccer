@@ -1,4 +1,5 @@
 import { BALL_R, BAR_Z, GOAL_DEPTH, GOAL_W, PITCH_H, PITCH_W, POST_R, TUNING } from './config';
+import type { Club, Kit, PlayerInfo } from './data';
 import { clamp } from './math';
 
 export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
@@ -11,15 +12,31 @@ export class Team {
   chaserTimer = 0;
   opponent!: Team;
 
+  /** sprites aux couleurs de la tenue du jour */
+  atlas: HTMLCanvasElement | null = null;
+
   constructor(
     readonly side: 'A' | 'B',
-    readonly name: string,
-    readonly short: string,
-    readonly color: string,
+    readonly club: Club,
+    readonly kit: Kit,
+    readonly keeperColor: string,
     /** true : attaque vers le haut de l'écran (y = 0) */
     readonly up: boolean,
     readonly human: boolean,
   ) {}
+
+  get name() {
+    return this.club.name;
+  }
+
+  get short() {
+    return this.club.code;
+  }
+
+  /** couleur du club dans l'interface (tableau d'affichage, mini-carte) */
+  get color() {
+    return this.kit.colors[0];
+  }
 
   get ownGoalY() {
     return this.up ? PITCH_H : 0;
@@ -53,6 +70,8 @@ export class Player {
   aiTimer = 0;
   aiDir: [number, number] = [0, 0];
   holdT = 0;
+  /** délai avant une nouvelle tentative de récupération au contact */
+  stealT = 0;
 
   constructor(
     readonly team: Team,
@@ -62,10 +81,25 @@ export class Player {
     readonly variant: number,
     /** poste dans la formation : x de 0 à 1, profondeur d depuis son propre but */
     readonly base: { x: number; d: number },
+    readonly info: PlayerInfo,
   ) {}
 
   get speed() {
     return Math.hypot(this.vx, this.vy);
+  }
+
+  /** note de 1 à 20 ramenée entre 0 et 1 */
+  stat(k: keyof PlayerInfo) {
+    return clamp(((this.info[k] as number) - 1) / 19, 0, 1);
+  }
+
+  /** vitesse de pointe : de 88 % (pointe à 1) à 114 % (pointe à 20) du réglage */
+  get topSpeed() {
+    return TUNING.playerSpeed * (0.88 + 0.26 * this.stat('pac'));
+  }
+
+  get accel() {
+    return TUNING.playerAccel * (0.75 + 0.5 * this.stat('acc'));
   }
 
   setState(s: PlayerState) {
@@ -82,7 +116,7 @@ export class Player {
   }
 
   /** Rapproche la vitesse de la vitesse voulue, accélération bornée. */
-  steer(tvx: number, tvy: number, dt: number, accel = TUNING.playerAccel) {
+  steer(tvx: number, tvy: number, dt: number, accel = this.accel) {
     const dvx = tvx - this.vx;
     const dvy = tvy - this.vy;
     const d = Math.hypot(dvx, dvy);
@@ -99,6 +133,7 @@ export class Player {
   update(dt: number) {
     this.stateT += dt;
     this.touchCooldown -= dt;
+    this.stealT -= dt;
     const damp = (k: number) => {
       const f = Math.exp(-k * dt);
       this.vx *= f;
@@ -142,6 +177,8 @@ export class Ball {
   lastTouch: Player | null = null;
   touchAge = 99;
   holder: Player | null = null;
+  /** joueur qui a le ballon collé au pied */
+  dribbler: Player | null = null;
   /** dans les filets : 0 non, -1 but du haut, +1 but du bas */
   inNet = 0;
 
@@ -156,7 +193,37 @@ export class Ball {
     this.vx = this.vy = this.vz = 0;
     this.spin = 0;
     this.holder = null;
+    this.dribbler = null;
     this.inNet = 0;
+  }
+
+  /** Ballon au pied : il suit un point devant le joueur, avec un peu de retard dans les virages. */
+  private followDribbler(dt: number) {
+    const p = this.dribbler!;
+    const reach = 9 + p.speed * 0.02;
+    const tx = p.x + p.fx * reach;
+    const ty = p.y + p.fy * reach * 0.8 + 1;
+    // adhérence : de 70 % à 130 % du réglage selon le dribble et la technique
+    const grip = TUNING.magnet * (0.7 + 0.35 * p.stat('dri') + 0.25 * p.stat('tec'));
+    const k = 1 - Math.exp(-grip * dt);
+    const ox = this.x;
+    const oy = this.y;
+    this.x += (tx - this.x) * k;
+    this.y += (ty - this.y) * k;
+    // jamais plus loin que la portée du pied
+    const dx = this.x - p.x;
+    const dy = this.y - p.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 16) {
+      this.x = p.x + (dx / d) * 16;
+      this.y = p.y + (dy / d) * 16;
+    }
+    this.vx = (this.x - ox) / dt;
+    this.vy = (this.y - oy) / dt;
+    this.z = 0;
+    this.vz = 0;
+    this.spin = 0;
+    this.roll += this.speed * dt;
   }
 
   update(dt: number) {
@@ -167,6 +234,10 @@ export class Ball {
       this.y = h.y + h.fy * 3 + 1;
       this.z = 16;
       this.vx = this.vy = this.vz = 0;
+      return;
+    }
+    if (this.dribbler) {
+      this.followDribbler(dt);
       return;
     }
 
