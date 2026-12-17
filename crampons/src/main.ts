@@ -1,6 +1,8 @@
 import { loadAtlas, loadImage } from './assets';
 import { TUNING } from './config';
+import { clubsOf, CompetitionState, currentRound, finishRound, humanFixture, loadCompetition, saveCompetition } from './competition';
 import { loadData } from './data';
+import { Hub } from './hub';
 import { Input } from './input';
 import { Match } from './match';
 import { Menu } from './menu';
@@ -23,21 +25,95 @@ async function boot() {
   const renderer = new Renderer(canvas, atlas, data);
   const panel = new TuningPanel(document.getElementById('tuning')!);
   let match: Match | null = null;
-  const menu = new Menu(document.getElementById('menu')!, data, (a, b) => {
-    match = new Match(input, a, b);
-    canvas.focus();
+  /** compétition en cours : celle du match joué, ou celle de l'écran de compétition */
+  let comp: CompetitionState | null = loadCompetition(data);
+
+  const hub = new Hub(document.getElementById('hub')!, data, {
+    play: (st) => {
+      const f = humanFixture(st)!;
+      const round = currentRound(st)!;
+      const clubs = clubsOf(data, st);
+      const home = f.home === st.human;
+      const neutral = st.kind === 'world' || st.kind === 'euro' || round.name === 'Finale';
+      hub.hide();
+      match = new Match(input, clubs[st.human], clubs[home ? f.away : f.home], {
+        competition: true,
+        label: `${st.name} · ${round.name}`,
+        knockout: round.knockout,
+        humanAway: !home && !neutral,
+      });
+      canvas.focus();
+    },
+    changed: (st) => saveCompetition(st),
+    quit: () => {
+      if (comp && comp.champion !== undefined) {
+        comp = null;
+        saveCompetition(null);
+      }
+      hub.hide();
+      menu.showTitle();
+    },
   });
+
+  const menu = new Menu(document.getElementById('menu')!, data, {
+    friendly: (a, b) => {
+      match = new Match(input, a, b);
+      canvas.focus();
+    },
+    competition: (st) => {
+      comp = st;
+      saveCompetition(st);
+      hub.show(st);
+    },
+    resume: () => {
+      if (comp) hub.show(comp);
+      else menu.showTitle();
+    },
+    saved: () => comp,
+  });
+
+  /** Fin d'un match de compétition : le score va dans le calendrier, les autres matchs du tour sont simulés. */
+  const recordMatch = (m: Match) => {
+    const st = comp!;
+    const f = humanFixture(st)!;
+    const home = f.home === st.human;
+    const [mine, theirs] = [m.teamA.score, m.teamB.score];
+    f.hg = home ? mine : theirs;
+    f.ag = home ? theirs : mine;
+    f.et = m.extraTime || undefined;
+    if (m.pens) {
+      const pa = m.pens.a.filter(Boolean).length;
+      const pb = m.pens.b.filter(Boolean).length;
+      f.ph = home ? pa : pb;
+      f.pa = home ? pb : pa;
+    }
+    finishRound(data, st);
+    saveCompetition(st);
+  };
+
   // dans une page intégrée, le clavier n'arrive qu'une fois la page activée
   canvas.addEventListener('pointerdown', () => window.focus());
   window.focus();
 
   const step = () => {
     input.update(STEP);
-    if (menu.open || !match) {
+    if (menu.open) {
       menu.update(input);
       return;
     }
-    if (match.state === 'end' && match.stateT > 1) {
+    if (hub.open) {
+      hub.update(input);
+      return;
+    }
+    if (!match) return;
+    if (match.opts.competition) {
+      if (match.endReady && input.firePressed) {
+        recordMatch(match);
+        match = null;
+        hub.show(comp!);
+        return;
+      }
+    } else if (match.endReady) {
       if (input.firePressed) match.startMatch();
       else if (input.backPressed) {
         match = null;
@@ -61,7 +137,7 @@ async function boot() {
         acc -= STEP;
       }
     }
-    renderer.draw(menu.open ? null : match, panel.open ? 0 : dt);
+    renderer.draw(menu.open || hub.open ? null : match, panel.open ? 0 : dt);
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -72,6 +148,10 @@ async function boot() {
       return match;
     },
     menu,
+    hub,
+    get comp() {
+      return comp;
+    },
     input,
     data,
     TUNING,

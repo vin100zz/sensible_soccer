@@ -1,4 +1,4 @@
-/** Clubs et joueurs réels, extraits des données de fmastra par tools/build_teams.py. */
+/** Clubs, sélections et joueurs réels, extraits des données de fmastra par tools/build_teams.py. */
 
 export interface PlayerInfo {
   name: string;
@@ -52,20 +52,36 @@ export interface Club {
   away: Kit | null;
   players: PlayerInfo[];
   logo: boolean;
+  /** coefficient UEFA (somme des cinq dernières saisons), 0 pour une sélection */
+  coef?: number;
+  /** sélection nationale : code FIFA, confédération et rang au classement FIFA */
+  nation?: string;
+  fed?: string;
+  fifaRank?: number;
   /** rang dans la liste, donc dans la planche des écussons */
   index: number;
   league: number;
 }
 
+/** Groupe d'équipes du menu : un championnat, les autres clubs européens ou les sélections d'une confédération. */
 export interface League {
   name: string;
   country: string;
+  kind: 'league' | 'clubs' | 'nations';
+  fed?: string;
+  teams: number[];
+}
+
+/** Participants retenus d'une compétition, du mieux classé au moins bien classé. */
+export interface CompetitionEntry {
+  name: string;
   teams: number[];
 }
 
 export interface GameData {
   leagues: League[];
   clubs: Club[];
+  competitions: { cl: CompetitionEntry; world: CompetitionEntry; euro: CompetitionEntry };
   logos: HTMLImageElement;
   logoSize: number;
   logoCols: number;
@@ -73,12 +89,21 @@ export interface GameData {
 
 export async function loadData(loadImage: (src: string) => Promise<HTMLImageElement>): Promise<GameData> {
   const [raw, logos] = await Promise.all([
-    fetch('./teams.json').then((r) => r.json() as Promise<{ leagues: League[]; teams: Omit<Club, 'index' | 'league'>[]; logoSize: number; logoCols: number }>),
+    fetch('./teams.json').then(
+      (r) =>
+        r.json() as Promise<{
+          leagues: League[];
+          teams: Omit<Club, 'index' | 'league'>[];
+          competitions: GameData['competitions'];
+          logoSize: number;
+          logoCols: number;
+        }>,
+    ),
     loadImage('./logos.webp'),
   ]);
   const clubs: Club[] = raw.teams.map((t, i) => ({ ...t, index: i, league: 0 }));
   raw.leagues.forEach((l, li) => l.teams.forEach((i) => (clubs[i].league = li)));
-  return { leagues: raw.leagues, clubs, logos, logoSize: raw.logoSize, logoCols: raw.logoCols };
+  return { leagues: raw.leagues, clubs, competitions: raw.competitions, logos, logoSize: raw.logoSize, logoCols: raw.logoCols };
 }
 
 /** Dessine l'écusson d'un club dans un carré de côté size. */
@@ -111,4 +136,10 @@ export function clubRatings(c: Club): { label: string; value: number }[] {
 /** Moyenne du niveau des onze, pour classer les clubs. */
 export function clubLevel(c: Club) {
   return c.players.reduce((s, p) => s + p.ca, 0) / c.players.length;
+}
+
+/** Ligne sous le nom : ville et stade d'un club, confédération et rang FIFA d'une sélection. */
+export function clubSubtitle(c: Club) {
+  if (c.nation) return `Sélection nationale · ${c.fifaRank === 1 ? '1er' : `${c.fifaRank}e`} au classement FIFA`;
+  return [c.city, c.stadium].filter(Boolean).join(' · ');
 }

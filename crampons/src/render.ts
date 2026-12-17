@@ -23,7 +23,7 @@ import { drawLogo, GameData } from './data';
 import { drawFigure, drawFigureShadow, FigurePose, HAIR } from './figure';
 import type { Player, Team } from './entities';
 import { hexToRgb, luminance } from './kits';
-import type { Match } from './match';
+import { Match, PEN_STEP } from './match';
 import { clamp } from './math';
 
 const W = PITCH_W;
@@ -398,6 +398,17 @@ export class Renderer {
     }
     ctx.restore();
 
+    // compétition et tour, sous le tableau d'affichage
+    const label = m.extraTime && m.state !== 'end' ? [m.opts.label, 'Prolongation'].filter(Boolean).join(' · ') : m.opts.label;
+    if (label) {
+      ctx.font = `800 14px ${UI}`;
+      const lw = ctx.measureText(label).width + 24;
+      ctx.fillStyle = 'rgba(27,35,64,0.82)';
+      this.roundRect(x, y + h + 8, lw, 26, 13);
+      ctx.fill();
+      this.text(label, x + 12, y + h + 21, `800 14px ${UI}`, '#fff');
+    }
+
     this.drawNameTag(m);
     this.drawMinimap(m);
 
@@ -465,10 +476,11 @@ export class Renderer {
   private drawEnd(m: Match) {
     const ctx = this.ctx;
     const cx = this.cssW / 2;
-    const cy = this.cssH / 2;
+    const cy = this.cssH / 2 - (m.pens ? 40 : 0);
     ctx.fillStyle = 'rgba(27,35,64,0.72)';
     ctx.fillRect(0, 0, this.cssW, this.cssH);
-    this.text('Fin du match', cx, cy - 120, `64px ${DISPLAY}`, ACCENT, 'center', 12);
+    if (m.opts.label) this.text(m.opts.label, cx, cy - 178, `900 18px ${UI}`, '#C9D2EE', 'center', 6);
+    this.text(m.extraTime ? 'Après prolongation' : 'Fin du match', cx, cy - 120, `64px ${DISPLAY}`, ACCENT, 'center', 12);
     const A = m.teamA;
     const B = m.teamB;
     drawLogo(ctx, this.data, A.club, cx - 250, cy - 72, 64);
@@ -486,9 +498,55 @@ export class Renderer {
         .slice(0, 6)
         .forEach((g, i) => this.text(`${g.name} ${g.minute}'`, x, cy + 48 + i * 22, `800 16px ${UI}`, '#C9D2EE', align));
     }
-    if (m.stateT > 1) {
-      this.text('Espace : rejouer · Retour arrière : changer d’équipes', cx, cy + 200, `24px ${DISPLAY}`, '#fff', 'center', 8);
+    let bottom = cy + 200;
+    if (m.pens) bottom = this.drawShootout(m, cx, cy + 200) + 50;
+    if (m.endReady) {
+      const prompt = m.opts.competition ? 'Espace : continuer' : 'Espace : rejouer · Retour arrière : changer d’équipes';
+      this.text(prompt, cx, bottom, `24px ${DISPLAY}`, '#fff', 'center', 8);
     }
+  }
+
+  /** Séance de tirs au but, dévoilée tir après tir ; rend le bas de la zone dessinée. */
+  private drawShootout(m: Match, cx: number, top: number) {
+    const p = m.pens!;
+    const shown = Math.max(0, Math.floor((m.stateT - 1) / PEN_STEP) + 1);
+    // ordre des tirs : A, B, A, B…
+    const seen = (team: 0 | 1, i: number) => i * 2 + team < shown;
+    const score = (team: 0 | 1) => (team ? p.b : p.a).filter((ok, i) => ok && seen(team, i)).length;
+    this.text(`Tirs au but  ${score(0)} – ${score(1)}`, cx, top - 20, `32px ${DISPLAY}`, ACCENT, 'center', 8);
+    const n = Math.max(5, p.a.length, p.b.length);
+    const step = 30;
+    for (const [team, x0, align] of [
+      [0, cx - 40, -1],
+      [1, cx + 40, 1],
+    ] as const) {
+      const shots = team ? p.b : p.a;
+      for (let i = 0; i < n; i++) {
+        const x = x0 + align * (i * step + 12);
+        const y = top + 22;
+        const ctx = this.ctx;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#fff';
+        ctx.fillStyle = i < shots.length && seen(team, i) ? (shots[i] ? '#45C46A' : '#E5484D') : 'rgba(255,255,255,0.12)';
+        ctx.beginPath();
+        ctx.arc(x, y, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    // dernier tireur dévoilé
+    const last = Math.min(shown, p.a.length + p.b.length) - 1;
+    if (last >= 0) {
+      const team = (last % 2) as 0 | 1;
+      const i = Math.floor(last / 2);
+      const name = team ? p.takersB[i] : p.takersA[i];
+      const ok = team ? p.b[i] : p.a[i];
+      if (name !== undefined) {
+        const who = team ? m.teamB.name : m.teamA.name;
+        this.text(`${name} (${who}) : ${ok ? 'marqué' : 'manqué'}`, cx, top + 62, `800 18px ${UI}`, '#fff', 'center', 6);
+      }
+    }
+    return top + 62;
   }
 
   /** Texte lisible sur une couleur de club. */

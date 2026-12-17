@@ -1,5 +1,6 @@
 import { aiTakeRestart, bestPassTarget, kickoffSpot, updateTeamAI } from './ai';
 import { BALL_R, BAR_Z, BOX_D, BOX_W, GOAL_W, PITCH_H, PITCH_W, TUNING } from './config';
+import { shootout, Shootout } from './competition';
 import type { Club } from './data';
 import { Ball, Player, Role, Team } from './entities';
 import { Input } from './input';
@@ -8,7 +9,21 @@ import { pickAwayKit, pickKeeperColor } from './kits';
 import { clamp, dist, lerp, norm } from './math';
 
 export type MatchState = 'play' | 'restart' | 'goal' | 'end';
+
+export interface MatchOptions {
+  /** match de compétition : l'écran de fin propose de continuer plutôt que de rejouer */
+  competition?: boolean;
+  /** nom de la compétition et du tour, sous le tableau d'affichage */
+  label?: string;
+  /** élimination directe : prolongation puis tirs au but en cas d'égalité */
+  knockout?: boolean;
+  /** l'équipe du joueur se déplace : l'adversaire garde sa tenue domicile */
+  humanAway?: boolean;
+}
 export type RestartKind = 'kickoff' | 'throw' | 'corner' | 'goalkick';
+
+/** durée d'affichage d'un tir au but à l'écran de fin */
+export const PEN_STEP = 0.6;
 
 function rotate([x, y]: [number, number], a: number): [number, number] {
   const c = Math.cos(a);
@@ -80,16 +95,21 @@ export class Match {
   scorerName = '';
   /** liste des buts, pour l'écran de fin */
   goals: { team: Team; name: string; minute: number }[] = [];
+  /** prolongation en cours ou jouée */
+  extraTime = false;
+  /** séance de tirs au but, après une prolongation sans vainqueur */
+  pens: Shootout | null = null;
   private switchCooldown = 0;
 
-  /** l'équipe du joueur reçoit : elle garde sa tenue domicile */
+  /** l'équipe qui reçoit garde sa tenue domicile, l'autre prend celle qui se distingue le mieux */
   constructor(
     private input: Input,
     clubA: Club,
     clubB: Club,
+    readonly opts: MatchOptions = {},
   ) {
-    const kitA = clubA.home;
-    const kitB = pickAwayKit(kitA, clubB);
+    const kitA = opts.humanAway ? pickAwayKit(clubB.home, clubA) : clubA.home;
+    const kitB = opts.humanAway ? clubB.home : pickAwayKit(kitA, clubB);
     const gkA = pickKeeperColor([kitA.colors[0], kitB.colors[0], kitA.shorts]);
     const gkB = pickKeeperColor([kitA.colors[0], kitB.colors[0], kitB.shorts, gkA]);
     this.teamA = new Team('A', clubA, kitA, gkA, true, true);
@@ -142,6 +162,8 @@ export class Match {
     this.teamB.score = 0;
     this.clock = 0;
     this.goals = [];
+    this.extraTime = false;
+    this.pens = null;
     this.kickoff(Math.random() < 0.5 ? this.teamA : this.teamB);
   }
 
@@ -157,7 +179,16 @@ export class Match {
 
   private updatePlay(dt: number) {
     this.clock += dt;
-    if (this.clock >= TUNING.matchSeconds) {
+    if (this.clock >= TUNING.matchSeconds * (this.extraTime ? 4 / 3 : 1)) {
+      const level = this.teamA.score === this.teamB.score;
+      if (this.opts.knockout && level && !this.extraTime) {
+        // prolongation : deux fois quinze minutes, ramenées au tiers de la durée du match
+        this.extraTime = true;
+        this.kickoff(Math.random() < 0.5 ? this.teamA : this.teamB);
+        this.say('Prolongation', 2.2);
+        return;
+      }
+      if (this.opts.knockout && level) this.pens = shootout(this.teamA.club.players, this.teamB.club.players);
       this.setState('end');
       this.say('Fin du match', 99);
       return;
@@ -276,9 +307,14 @@ export class Match {
     return norm(lerp(hx, inside, k) - p.x, gy - p.y);
   }
 
-  /** minute de jeu affichée, de 1 à 90 */
+  /** minute de jeu affichée, de 1 à 90, puis jusqu'à 120 en prolongation */
   get minute() {
-    return Math.min(90, Math.floor((this.clock / TUNING.matchSeconds) * 90) + 1);
+    return Math.min(this.extraTime ? 120 : 90, Math.floor((this.clock / TUNING.matchSeconds) * 90) + 1);
+  }
+
+  /** l'écran de fin est complet (séance de tirs au but déroulée) et attend le joueur */
+  get endReady() {
+    return this.state === 'end' && this.stateT > 1 + (this.pens ? (this.pens.a.length + this.pens.b.length) * PEN_STEP : 0);
   }
 
   get chargePower() {
