@@ -23,7 +23,7 @@ import { drawLogo, GameData } from './data';
 import { drawFigure, drawFigureShadow, FigurePose, HAIR } from './figure';
 import type { Player, Team } from './entities';
 import { hexToRgb, luminance } from './kits';
-import { Match, PEN_STEP } from './match';
+import type { Match } from './match';
 import { clamp } from './math';
 
 const W = PITCH_W;
@@ -125,7 +125,7 @@ export class Renderer {
     const b = m.ball;
     const s = clamp(1 - b.z / 160, 0.45, 1);
     this.shadow(b.x, b.y, BALL_R * s, 2.6 * s, 0.32 * s);
-    if (m.state === 'play' || m.state === 'restart') this.drawMarker(m.human);
+    if (m.state === 'play' || m.state === 'restart' || m.state === 'pens') this.drawMarker(m.human);
     this.drawTrail(m);
 
     // personnages et ballon triés par profondeur
@@ -140,6 +140,7 @@ export class Renderer {
 
     this.drawGoal(H, 1);
     if (m.charging) this.drawPower(m);
+    this.drawAim(m);
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.drawHud(m);
@@ -332,6 +333,34 @@ export class Renderer {
     ctx.fill();
   }
 
+  /** Tir au but du joueur : la cible dans le but, à la hauteur visée. */
+  private drawAim(m: Match) {
+    const pk = m.penalty;
+    if (!pk || !pk.humanShoots || (pk.phase !== 'aim' && pk.phase !== 'setup')) return;
+    const [x, z] = pk.aimPoint;
+    const y = -z * Z_PROJ - 4;
+    const ctx = this.ctx;
+    const pulse = 1 + 0.12 * Math.sin(performance.now() / 120);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.arc(x, y, 9 * pulse + 1.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = ACCENT;
+    ctx.beginPath();
+    ctx.arc(x, y, 9 * pulse, 0, Math.PI * 2);
+    ctx.moveTo(x - 14, y);
+    ctx.lineTo(x - 4, y);
+    ctx.moveTo(x + 4, y);
+    ctx.lineTo(x + 14, y);
+    ctx.moveTo(x, y - 14);
+    ctx.lineTo(x, y - 4);
+    ctx.moveTo(x, y + 4);
+    ctx.lineTo(x, y + 14);
+    ctx.stroke();
+  }
+
   // ————— interface —————
 
   private roundRect(x: number, y: number, w: number, h: number, r: number) {
@@ -399,7 +428,8 @@ export class Renderer {
     ctx.restore();
 
     // compétition et tour, sous le tableau d'affichage
-    const label = m.extraTime && m.state !== 'end' ? [m.opts.label, 'Prolongation'].filter(Boolean).join(' · ') : m.opts.label;
+    const phase = m.state === 'pens' ? 'Tirs au but' : m.extraTime && m.state !== 'end' ? 'Prolongation' : '';
+    const label = [m.opts.label, phase].filter(Boolean).join(' · ');
     if (label) {
       ctx.font = `800 14px ${UI}`;
       const lw = ctx.measureText(label).width + 24;
@@ -414,7 +444,11 @@ export class Renderer {
 
     // aide
     if (m.state !== 'end') {
-      const help = 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause';
+      const help = m.penalty
+        ? m.penalty.humanShoots
+          ? '←/→ : viser · ↑ : en lucarne · ↓ : à ras de terre · Espace maintenu puis relâché : frapper (plus fort, moins précis)'
+          : 'Tu es le gardien · ←/→ : te décaler · Espace + ← ou → : plonger, une seule fois, pendant l’élan du tireur'
+        : 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause';
       ctx.font = `800 13px ${UI}`;
       const tw = ctx.measureText(help).width;
       ctx.fillStyle = 'rgba(27,35,64,0.72)';
@@ -440,6 +474,8 @@ export class Renderer {
       this.text(m.message, cxs, this.cssH * 0.22, `44px ${DISPLAY}`, '#fff', 'center', 10);
     }
 
+    // décompte de la séance en haut à droite, loin du but
+    if (m.state === 'pens') this.drawShootout(m, this.cssW - 196, 46, true);
     if (m.state === 'end') this.drawEnd(m);
   }
 
@@ -506,14 +542,12 @@ export class Renderer {
     }
   }
 
-  /** Séance de tirs au but, dévoilée tir après tir ; rend le bas de la zone dessinée. */
-  private drawShootout(m: Match, cx: number, top: number) {
-    const p = m.pens!;
-    const shown = Math.max(0, Math.floor((m.stateT - 1) / PEN_STEP) + 1);
-    // ordre des tirs : A, B, A, B…
-    const seen = (team: 0 | 1, i: number) => i * 2 + team < shown;
-    const score = (team: 0 | 1) => (team ? p.b : p.a).filter((ok, i) => ok && seen(team, i)).length;
-    this.text(`Tirs au but  ${score(0)} – ${score(1)}`, cx, top - 20, `32px ${DISPLAY}`, ACCENT, 'center', 8);
+  /** Séance de tirs au but : pastilles des tirs (verts réussis, rouges manqués) ; rend le bas de la zone dessinée. */
+  private drawShootout(m: Match, cx: number, top: number, live = false) {
+    const p = m.penalty?.res ?? m.pens!;
+    const score = (shots: boolean[]) => shots.filter(Boolean).length;
+    const title = `${live ? '' : 'Tirs au but  '}${score(p.a)} – ${score(p.b)}`;
+    this.text(title, cx, top - 20, `32px ${DISPLAY}`, ACCENT, 'center', 8);
     const n = Math.max(5, p.a.length, p.b.length);
     const step = 30;
     for (const [team, x0, align] of [
@@ -526,16 +560,18 @@ export class Renderer {
         const y = top + 22;
         const ctx = this.ctx;
         ctx.lineWidth = 3;
-        ctx.strokeStyle = '#fff';
-        ctx.fillStyle = i < shots.length && seen(team, i) ? (shots[i] ? '#45C46A' : '#E5484D') : 'rgba(255,255,255,0.12)';
+        ctx.strokeStyle = live ? INK : '#fff';
+        ctx.fillStyle = i < shots.length ? (shots[i] ? '#45C46A' : '#E5484D') : live ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.12)';
         ctx.beginPath();
         ctx.arc(x, y, 10, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
     }
+    if (live) return top + 22;
     // dernier tireur dévoilé
-    const last = Math.min(shown, p.a.length + p.b.length) - 1;
+    // dernier tir de la séance
+    const last = p.a.length + p.b.length - 1;
     if (last >= 0) {
       const team = (last % 2) as 0 | 1;
       const i = Math.floor(last / 2);
@@ -556,9 +592,9 @@ export class Renderer {
 
   /** Nom et numéro du joueur contrôlé, ou du porteur adverse, en bas au centre. */
   private drawNameTag(m: Match) {
-    if (m.state !== 'play' && m.state !== 'restart') return;
+    if (m.state !== 'play' && m.state !== 'restart' && m.state !== 'pens') return;
     const c = m.ball.dribbler ?? m.ball.holder;
-    const p = c && c.team !== m.teamA ? c : m.human;
+    const p = m.penalty ? m.penalty.kicker : c && c.team !== m.teamA ? c : m.human;
     const label = `${p.info.num}  ${p.info.name}`;
     const ctx = this.ctx;
     ctx.font = `20px ${DISPLAY}`;

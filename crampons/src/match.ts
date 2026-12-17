@@ -1,14 +1,15 @@
 import { aiTakeRestart, bestPassTarget, kickoffSpot, updateTeamAI } from './ai';
 import { BALL_R, BAR_Z, BOX_D, BOX_W, GOAL_W, PITCH_H, PITCH_W, TUNING } from './config';
-import { shootout, Shootout } from './competition';
+import type { Shootout } from './competition';
 import type { Club } from './data';
 import { Ball, Player, Role, Team } from './entities';
 import { Input } from './input';
 import { HAIR } from './figure';
 import { pickAwayKit, pickKeeperColor } from './kits';
+import { PenaltyScene } from './penalties';
 import { clamp, dist, lerp, norm } from './math';
 
-export type MatchState = 'play' | 'restart' | 'goal' | 'end';
+export type MatchState = 'play' | 'restart' | 'goal' | 'pens' | 'end';
 
 export interface MatchOptions {
   /** match de compétition : l'écran de fin propose de continuer plutôt que de rejouer */
@@ -22,8 +23,6 @@ export interface MatchOptions {
 }
 export type RestartKind = 'kickoff' | 'throw' | 'corner' | 'goalkick';
 
-/** durée d'affichage d'un tir au but à l'écran de fin */
-export const PEN_STEP = 0.6;
 
 function rotate([x, y]: [number, number], a: number): [number, number] {
   const c = Math.cos(a);
@@ -97,7 +96,8 @@ export class Match {
   goals: { team: Team; name: string; minute: number }[] = [];
   /** prolongation en cours ou jouée */
   extraTime = false;
-  /** séance de tirs au but, après une prolongation sans vainqueur */
+  /** séance de tirs au but, après une prolongation sans vainqueur : en cours, puis son résultat */
+  penalty: PenaltyScene | null = null;
   pens: Shootout | null = null;
   private switchCooldown = 0;
 
@@ -151,6 +151,14 @@ export class Match {
       case 'restart':
         this.updateRestart(dt);
         break;
+      case 'pens':
+        this.penalty!.update(dt, inp);
+        if (this.penalty!.done) {
+          this.pens = this.penalty!.res;
+          this.setState('end');
+          this.say('Fin du match', 99);
+        }
+        break;
       case 'play':
         this.updatePlay(dt);
         break;
@@ -163,6 +171,7 @@ export class Match {
     this.clock = 0;
     this.goals = [];
     this.extraTime = false;
+    this.penalty = null;
     this.pens = null;
     this.kickoff(Math.random() < 0.5 ? this.teamA : this.teamB);
   }
@@ -172,7 +181,7 @@ export class Match {
     this.stateT = 0;
   }
 
-  private say(text: string, t = 1.4) {
+  say(text: string, t = 1.4) {
     this.message = text;
     this.messageT = t;
   }
@@ -188,7 +197,14 @@ export class Match {
         this.say('Prolongation', 2.2);
         return;
       }
-      if (this.opts.knockout && level) this.pens = shootout(this.teamA.club.players, this.teamB.club.players);
+      if (this.opts.knockout && level) {
+        this.charging = false;
+        this.aftertouch = null;
+        this.penalty = new PenaltyScene(this);
+        this.setState('pens');
+        this.say('Tirs au but', 2);
+        return;
+      }
       this.setState('end');
       this.say('Fin du match', 99);
       return;
@@ -314,7 +330,7 @@ export class Match {
 
   /** l'écran de fin est complet (séance de tirs au but déroulée) et attend le joueur */
   get endReady() {
-    return this.state === 'end' && this.stateT > 1 + (this.pens ? (this.pens.a.length + this.pens.b.length) * PEN_STEP : 0);
+    return this.state === 'end' && this.stateT > 1;
   }
 
   get chargePower() {

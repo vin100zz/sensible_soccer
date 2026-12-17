@@ -435,7 +435,6 @@ export function simulate(f: Fixture, clubs: Club[], knockout: boolean, neutral =
   }
 }
 
-/** Tirs au but : cinq tireurs chacun puis mort subite ; réussite selon la finition du tireur et le gardien adverse. */
 export interface Shootout {
   a: boolean[];
   b: boolean[];
@@ -443,30 +442,36 @@ export interface Shootout {
   takersB: string[];
 }
 
+/** Ordre des tireurs : les joueurs de champ, des meilleurs finisseurs aux moins bons. */
+export function penaltyOrder<T extends PlayerInfo>(ps: T[]): T[] {
+  return ps.filter((p) => p.pos !== 'GK').sort((x, y) => y.fin + y.tec - (x.fin + x.tec));
+}
+
+/** La séance est-elle jouée ? Cinq tirs chacun (l'issue peut être acquise avant), puis mort subite. */
+export function shootoutDecided(a: boolean[], b: boolean[]): boolean {
+  const sa = a.filter(Boolean).length;
+  const sb = b.filter(Boolean).length;
+  if (a.length <= 5 && b.length <= 5) return sa + (5 - a.length) < sb || sb + (5 - b.length) < sa;
+  return a.length === b.length && sa !== sb;
+}
+
+/** Tirs au but simulés ; réussite selon la finition du tireur et le gardien adverse. A tire en premier. */
 export function shootout(a: PlayerInfo[], b: PlayerInfo[]): Shootout {
-  const order = (ps: PlayerInfo[]) => ps.filter((p) => p.pos !== 'GK').sort((x, y) => y.fin + y.tec - (x.fin + x.tec));
   const keeper = (ps: PlayerInfo[]) => ps.find((p) => p.pos === 'GK') ?? ps[0];
-  const ta = order(a);
-  const tb = order(b);
+  const ta = penaltyOrder(a);
+  const tb = penaltyOrder(b);
   const ka = keeper(a);
   const kb = keeper(b);
-  const chance = (p: PlayerInfo, k: PlayerInfo) => 0.76 + 0.012 * (p.fin - 12) + 0.006 * (p.tec - 12) - 0.012 * (k.ref + k.one - 24) / 2;
+  const chance = (p: PlayerInfo, k: PlayerInfo) => 0.76 + 0.012 * (p.fin - 12) + 0.006 * (p.tec - 12) - (0.012 * (k.ref + k.one - 24)) / 2;
   const res: Shootout = { a: [], b: [], takersA: [], takersB: [] };
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 40 && !shootoutDecided(res.a, res.b); i++) {
     const pa = ta[i % ta.length];
-    const pb = tb[i % tb.length];
     res.takersA.push(pa.name);
     res.a.push(Math.random() < chance(pa, kb));
-    const sa = res.a.filter(Boolean).length;
-    let sb = res.b.filter(Boolean).length;
-    // l'issue est acquise avant le tir de B ?
-    if (i < 5 && (sa > sb + (5 - i) || sb > sa + (4 - i))) break;
+    if (shootoutDecided(res.a, res.b)) break;
+    const pb = tb[i % tb.length];
     res.takersB.push(pb.name);
     res.b.push(Math.random() < chance(pb, ka));
-    sb = res.b.filter(Boolean).length;
-    if (i < 5) {
-      if (sa > sb + (4 - i) || sb > sa + (4 - i)) break;
-    } else if (sa !== sb) break;
   }
   return res;
 }
