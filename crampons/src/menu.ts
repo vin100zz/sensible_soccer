@@ -1,7 +1,7 @@
-import type { Atlas } from './assets';
 import { Club, clubRatings, drawLogo, GameData, Kit } from './data';
 import type { Input } from './input';
-import { hexToRgb, luminance, paintAtlas, pickAwayKit, pickKeeperColor } from './kits';
+import { drawFigure, drawFigureShadow, FigurePose, HAIR, makeFigurePaint } from './figure';
+import { hexToRgb, luminance, pickAwayKit } from './kits';
 
 const STORAGE_KEY = 'crampons.clubs';
 const POS_LABEL: Record<string, string> = { GK: 'G', DL: 'DG', DC: 'DC', DR: 'DD', ML: 'MG', MC: 'MC', MR: 'MD', ST: 'BU' };
@@ -45,7 +45,6 @@ export class Menu {
   constructor(
     private el: HTMLElement,
     private data: GameData,
-    private atlas: Atlas,
     private onStart: (a: Club, b: Club) => void,
   ) {
     const saved = this.restore();
@@ -163,11 +162,9 @@ export class Menu {
     el.append(head, cards, foot, credit);
   }
 
-  private kitFor(i: number): { kit: Kit; keeper: string } {
-    const a = this.club(0);
-    const home = a.home;
-    const kit = i === 0 ? home : pickAwayKit(home, this.club(1));
-    return { kit, keeper: pickKeeperColor([kit.colors[0], kit.shorts]) };
+  private kitFor(i: number): Kit {
+    const home = this.club(0).home;
+    return i === 0 ? home : pickAwayKit(home, this.club(1));
   }
 
   private render() {
@@ -178,7 +175,7 @@ export class Menu {
   private renderCard(s: Side, i: number) {
     const club = this.club(i);
     const league = this.data.leagues[s.league];
-    const { kit, keeper } = this.kitFor(i);
+    const kit = this.kitFor(i);
     const el = s.el;
     el.innerHTML = '';
     el.classList.toggle('active', this.active === i);
@@ -202,7 +199,7 @@ export class Menu {
     const kitBox = h('div', 'kit-box');
     const prev = arrowButton('Club précédent', -1, () => this.moveClub(i, -1));
     prev.classList.add('club-prev');
-    kitBox.append(h('div', 'turf'), this.kitCanvas(kit, keeper, club), prev);
+    kitBox.append(h('div', 'turf'), this.kitCanvas(kit, club), prev);
 
     const info = h('div', 'info');
     const nameRow = h('div', 'name-row');
@@ -243,18 +240,18 @@ export class Menu {
     el.append(top, leagueRow, body, lineup);
   }
 
-  private kitCanvas(kit: Kit, keeper: string, club: Club) {
-    const frame = 'v0_down';
-    const painted = paintAtlas(this.atlas, kit, keeper, [frame]);
-    const f = this.atlas.frames[frame];
-    const scale = 2.4;
+  private kitCanvas(kit: Kit, club: Club) {
+    // figurine de face, légèrement tournée, dessinée au double de la taille affichée
     const c = document.createElement('canvas');
     c.className = 'kit';
-    c.width = Math.round(f.w * scale);
-    c.height = Math.round(f.h * scale);
+    c.width = 300;
+    c.height = 480;
     const g = c.getContext('2d')!;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(painted, f.x, f.y, f.w, f.h, 0, 0, c.width, c.height);
+    const pose: FigurePose = { x: 0, y: 0, fx: 0.32, fy: 0.95, vx: 0, speed: 0, animT: 0, state: 'run', stateT: 0 };
+    g.translate(150, 446);
+    g.scale(10.5, 10.5);
+    drawFigureShadow(g, pose);
+    drawFigure(g, pose, makeFigurePaint(kit), HAIR[0], 10);
     c.setAttribute('role', 'img');
     c.setAttribute('aria-label', `Tenue de ${club.name}`);
     return c;

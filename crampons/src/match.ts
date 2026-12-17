@@ -1,10 +1,10 @@
 import { aiTakeRestart, bestPassTarget, kickoffSpot, updateTeamAI } from './ai';
-import type { Atlas } from './assets';
 import { BALL_R, BAR_Z, BOX_D, BOX_W, GOAL_W, PITCH_H, PITCH_W, TUNING } from './config';
 import type { Club } from './data';
 import { Ball, Player, Role, Team } from './entities';
 import { Input } from './input';
-import { paintAtlas, pickAwayKit, pickKeeperColor } from './kits';
+import { HAIR } from './figure';
+import { pickAwayKit, pickKeeperColor } from './kits';
 import { clamp, dist, lerp, norm } from './math';
 
 export type MatchState = 'play' | 'restart' | 'goal' | 'end';
@@ -53,7 +53,7 @@ const RESTART_LABEL: Record<RestartKind, string> = {
 function lookOf(name: string) {
   let h = 2166136261;
   for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
-  return (h >>> 0) % 4;
+  return (h >>> 0) % HAIR.length;
 }
 
 export class Match {
@@ -85,7 +85,6 @@ export class Match {
   /** l'équipe du joueur reçoit : elle garde sa tenue domicile */
   constructor(
     private input: Input,
-    atlas: Atlas,
     clubA: Club,
     clubB: Club,
   ) {
@@ -98,7 +97,6 @@ export class Match {
     this.teamA.opponent = this.teamB;
     this.teamB.opponent = this.teamA;
     for (const team of [this.teamA, this.teamB]) {
-      team.atlas = paintAtlas(atlas, team.kit, team.keeperColor);
       FORMATION.forEach((f, i) => {
         const info = team.club.players[i];
         // la formation est donnée vu de son propre but : on la retourne pour l'équipe du haut

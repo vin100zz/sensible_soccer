@@ -20,6 +20,7 @@ import {
   Z_PROJ,
 } from './config';
 import { drawLogo, GameData } from './data';
+import { drawFigure, drawFigureShadow, FigurePose, HAIR } from './figure';
 import type { Player, Team } from './entities';
 import { hexToRgb, luminance } from './kits';
 import type { Match } from './match';
@@ -120,7 +121,7 @@ export class Renderer {
     this.drawGoal(0, -1);
 
     // ombres, marqueur du joueur contrôlé, trajectoire
-    for (const p of m.all) this.shadow(p.x, p.y, 13, 4.5, 0.3);
+    for (const p of m.all) drawFigureShadow(this.ctx, this.pose(p, m), this.sizeOf(p));
     const b = m.ball;
     const s = clamp(1 - b.z / 160, 0.45, 1);
     this.shadow(b.x, b.y, BALL_R * s, 2.6 * s, 0.32 * s);
@@ -284,56 +285,20 @@ export class Renderer {
     ctx.stroke();
   }
 
-  private drawPlayer(p: Player, m: Match) {
-    const v = `v${p.variant}`;
-    let name: string;
-    let flip = false;
-    let rot = 0;
-    let bob = 0;
-    let y = p.y;
+  /** Les grands paraissent un peu plus grands : ±10 % entre 165 et 200 cm. */
+  private sizeOf(p: Player) {
+    return clamp(1 + (p.info.h - 182) * 0.006, 0.9, 1.11);
+  }
 
-    if (p.role === 'GK') {
-      if (p.state === 'dive') {
-        name = 'gk_diveR';
-        flip = p.vx < 0;
-        y -= 12;
-      } else if (m.ball.holder === p || p.state === 'hold') {
-        name = 'gk_catch';
-      } else {
-        name = `gk_${p.fy > 0 ? 'down' : 'up'}`;
-        if (p.speed > 18) bob = -Math.abs(Math.sin(p.animT * Math.PI * 2)) * 2;
-      }
-    } else if (p.state === 'slide') {
-      if (Math.abs(p.fx) > Math.abs(p.fy)) {
-        name = `${v}_slide_right`;
-        flip = p.fx < 0;
-      } else {
-        name = `${v}_slide_down`;
-      }
-      y -= 10;
-    } else if (p.state === 'down') {
-      name = `${v}_fall`;
-      y -= 12;
-    } else if (p.state === 'celebrate') {
-      // une seule pose de joie, en miroir une image sur deux
-      name = `${v}_celebrate0`;
-      flip = Math.floor(p.stateT * 5) % 2 === 1;
-      bob = -Math.abs(Math.sin(p.stateT * 10)) * 6;
-    } else {
-      const side = Math.abs(p.fx) > Math.abs(p.fy) * 1.05;
-      const dir = side ? (p.fx > 0 ? 'right' : 'left') : p.fy > 0 ? 'down' : 'up';
-      name = `${v}_${dir}`;
-      if (p.speed > 18) {
-        // une seule image par direction : rebond, et miroir ou balancement pour la foulée
-        const s = Math.sin(p.animT * Math.PI * 2);
-        bob = -Math.abs(s) * 2.6;
-        if (side) rot = s * 0.07;
-        else flip = s < 0;
-      }
-    }
-    // les grands paraissent un peu plus grands : ±10 % entre 165 et 200 cm
-    const size = clamp(1 + (p.info.h - 182) * 0.006, 0.9, 1.11);
-    this.sprite(name, p.x, y + bob, flip, rot, p.team.atlas ?? this.atlas.img, size);
+  private pose(p: Player, m: Match): FigurePose {
+    // le gardien qui a le ballon en main le serre contre lui
+    const state = p.role === 'GK' && m.ball.holder === p && p.state === 'run' ? 'hold' : p.state;
+    return { x: p.x, y: p.y, fx: p.fx, fy: p.fy, vx: p.vx, speed: p.speed, animT: p.animT, state, stateT: p.stateT };
+  }
+
+  private drawPlayer(p: Player, m: Match) {
+    const paint = p.role === 'GK' ? p.team.keeperPaint : p.team.paint;
+    drawFigure(this.ctx, this.pose(p, m), paint, HAIR[p.variant % HAIR.length], p.info.num, this.sizeOf(p));
   }
 
   private drawBall(m: Match) {

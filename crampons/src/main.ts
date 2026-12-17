@@ -23,8 +23,8 @@ async function boot() {
   const renderer = new Renderer(canvas, atlas, data);
   const panel = new TuningPanel(document.getElementById('tuning')!);
   let match: Match | null = null;
-  const menu = new Menu(document.getElementById('menu')!, data, atlas, (a, b) => {
-    match = new Match(input, atlas, a, b);
+  const menu = new Menu(document.getElementById('menu')!, data, (a, b) => {
+    match = new Match(input, a, b);
     canvas.focus();
   });
   // dans une page intégrée, le clavier n'arrive qu'une fois la page activée

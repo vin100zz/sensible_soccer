@@ -1,5 +1,6 @@
 import { BALL_R, BAR_Z, GOAL_DEPTH, GOAL_W, PITCH_H, PITCH_W, POST_R, TUNING } from './config';
 import type { Club, Kit, PlayerInfo } from './data';
+import { FigurePaint, makeFigurePaint } from './figure';
 import { clamp } from './math';
 
 export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
@@ -12,8 +13,9 @@ export class Team {
   chaserTimer = 0;
   opponent!: Team;
 
-  /** sprites aux couleurs de la tenue du jour */
-  atlas: HTMLCanvasElement | null = null;
+  /** peinture des figurines : joueurs de champ et gardien */
+  readonly paint: FigurePaint;
+  readonly keeperPaint: FigurePaint;
 
   constructor(
     readonly side: 'A' | 'B',
@@ -23,7 +25,10 @@ export class Team {
     /** true : attaque vers le haut de l'écran (y = 0) */
     readonly up: boolean,
     readonly human: boolean,
-  ) {}
+  ) {
+    this.paint = makeFigurePaint(kit);
+    this.keeperPaint = makeFigurePaint(kit, keeperColor);
+  }
 
   get name() {
     return this.club.name;
@@ -77,7 +82,7 @@ export class Player {
     readonly team: Team,
     readonly index: number,
     readonly role: Role,
-    /** apparence (cheveux, peau) : colonne de la planche de sprites */
+    /** apparence : couleur des cheveux de la figurine */
     readonly variant: number,
     /** poste dans la formation : x de 0 à 1, profondeur d depuis son propre but */
     readonly base: { x: number; d: number },
