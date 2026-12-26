@@ -20,15 +20,17 @@ import {
   Z_PROJ,
 } from './config';
 import { drawLogo, GameData } from './data';
-import { drawFigure, drawFigureShadow, FigurePose, HAIR } from './figure';
+import { drawFigure, drawFigureShadow, DIVE_REACH, FigurePose } from './figure';
 import type { Player, Team } from './entities';
 import { hexToRgb, luminance } from './kits';
 import type { Match } from './match';
-import { clamp } from './math';
+import { clamp, dist, lerp } from './math';
 
 const W = PITCH_W;
 const H = PITCH_H;
 const LINE = 'rgba(255,255,255,0.92)';
+/** durée du geste après le contact pour une frappe appuyée, en secondes ; plus court sur une passe */
+const KICK_TIME = 0.42;
 const DISPLAY = '"Lilita One", "Nunito", sans-serif';
 const UI = 'Nunito, system-ui, sans-serif';
 
@@ -128,7 +130,8 @@ export class Renderer {
     for (const p of m.all) drawFigureShadow(this.ctx, this.pose(p, m), this.sizeOf(p));
     const b = m.ball;
     const s = clamp(1 - b.z / 160, 0.45, 1);
-    this.shadow(b.x, b.y, BALL_R * s, 2.6 * s, 0.32 * s);
+    const [bx, by] = this.ballAt(m);
+    this.shadow(bx, by, BALL_R * s, 2.6 * s, 0.32 * s);
     if (m.state === 'play' || m.state === 'restart' || m.state === 'pens') this.drawMarker(m.human);
     const mate = m.aimedMate;
     if (mate) this.drawPassMark(mate);
@@ -330,18 +333,57 @@ export class Renderer {
   private pose(p: Player, m: Match): FigurePose {
     // le gardien qui a le ballon en main le serre contre lui
     const state = p.role === 'GK' && m.ball.holder === p && p.state === 'run' ? 'hold' : p.state;
-    return { x: p.x, y: p.y, fx: p.fx, fy: p.fy, vx: p.vx, speed: p.speed, animT: p.animT, state, stateT: p.stateT };
+    const pose: FigurePose = {
+      x: p.x,
+      y: p.y,
+      fx: p.fx,
+      fy: p.fy,
+      vx: p.vx,
+      speed: p.speed,
+      animT: p.animT,
+      state,
+      stateT: p.stateT,
+      clock: performance.now() / 1000 + (p.variant % 7),
+    };
+    const wind = this.windUp(p, m);
+    if (wind > 0) {
+      pose.kick = -1 + 0.45 * wind;
+      // en pleine course, l'armé reste discret pour ne pas figer la foulée
+      pose.kickPow = lerp(1, 0.45, clamp(p.speed / 110, 0, 1));
+    } else if (p.kickT < KICK_TIME * p.kickPow) {
+      // le corps accompagne le ballon, même si le joueur repart déjà ailleurs
+      [pose.fx, pose.fy] = p.kickDir;
+      pose.kick = p.kickT / (KICK_TIME * p.kickPow);
+      pose.kickPow = p.kickPow;
+    }
+    return pose;
+  }
+
+  /** Jambe armée avant la frappe, de 0 à 1 : tir en charge du joueur, ou fin d'élan d'un tir au but. */
+  private windUp(p: Player, m: Match) {
+    if (m.penalty) return m.penalty.phase === 'runup' && m.penalty.kicker === p ? clamp((38 - dist(p.x, p.y, m.ball.x, m.ball.y)) / 24, 0, 1) : 0;
+    return m.charging && p === m.human && m.dead?.kind !== 'throw' ? clamp(m.chargeT / 0.2, 0, 1) : 0;
   }
 
   private drawPlayer(p: Player, m: Match) {
     const paint = p.role === 'GK' ? p.team.keeperPaint : p.team.paint;
-    drawFigure(this.ctx, this.pose(p, m), paint, HAIR[p.variant % HAIR.length], p.info.num, this.sizeOf(p));
+    drawFigure(this.ctx, this.pose(p, m), paint, p.variant, p.info.num, this.sizeOf(p));
+  }
+
+  /** Position affichée du ballon : dans les mains du gardien quand il l'a capté en plongeant. */
+  private ballAt(m: Match): [number, number, number] {
+    const b = m.ball;
+    const h = b.holder;
+    if (h?.state !== 'dive') return [b.x, b.y, b.z];
+    const reach = DIVE_REACH * this.sizeOf(h) * Math.min(1, h.stateT * 8);
+    return [h.x + ((h.vx || h.fx) >= 0 ? reach : -reach), h.y + 1, 2];
   }
 
   private drawBall(m: Match) {
     const b = m.ball;
     const frame = Math.floor(b.roll / 9) % 4;
-    this.sprite(`ball${frame}`, b.x, b.y - b.z * Z_PROJ - BALL_R, false, 0);
+    const [x, y, z] = this.ballAt(m);
+    this.sprite(`ball${frame}`, x, y - z * Z_PROJ - BALL_R, false, 0);
   }
 
   private drawTrail(m: Match) {

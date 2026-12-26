@@ -251,6 +251,7 @@ export class PenaltyScene {
     const [nx, ny] = norm(tx - b.x, -b.y);
     const time = dist(b.x, b.y, tx, 0) / speed;
     const vz = (Math.max(0, tz) + 0.5 * TUNING.gravity * time * time) / time;
+    k.strike(nx, ny, speed);
     m.kick(k, nx * speed, ny * speed, vz);
     m.trailOn = true;
     k.vx *= 0.3;

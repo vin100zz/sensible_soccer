@@ -9,7 +9,7 @@ import {
   participants,
 } from './competition';
 import type { Input } from './input';
-import { drawFigure, drawFigureShadow, FigurePose, HAIR, makeFigurePaint } from './figure';
+import { drawFigure, drawFigureShadow, FigurePose, makeFigurePaint } from './figure';
 import { hexToRgb, luminance, pickAwayKit } from './kits';
 
 const STORAGE_KEY = 'crampons.clubs';
@@ -211,7 +211,7 @@ export class Menu {
     this.titleButtons[this.titleFocus]?.scrollIntoView({ block: 'nearest' });
   }
 
-  /** Deux figurines aux couleurs de clubs tirés au hasard parmi les plus grands. */
+  /** Deux joueurs aux couleurs de clubs tirés au hasard parmi les plus grands. */
   private titleFigures() {
     const c = document.createElement('canvas');
     c.className = 'title-figs';
@@ -225,13 +225,13 @@ export class Menu {
       [pickAwayKit(a.home, b), 620, 640, 8, -0.55, 3],
       [a.home, 430, 560, 10.5, 0.4, 1],
     ];
-    for (const [kit, x, y, s, fx, hair] of figs) {
-      const pose: FigurePose = { x: 0, y: 0, fx, fy: 0.9, vx: 0, speed: 0, animT: 0, state: 'run', stateT: 0 };
+    for (const [kit, x, y, s, fx, look] of figs) {
+      const pose: FigurePose = { x: 0, y: 0, fx, fy: 0.9, vx: 0, speed: 110, animT: 0.2, state: 'run', stateT: 0 };
       g.save();
       g.translate(x, y);
       g.scale(s, s);
       drawFigureShadow(g, pose);
-      drawFigure(g, pose, makeFigurePaint(kit), HAIR[hair % HAIR.length], 10);
+      drawFigure(g, pose, makeFigurePaint(kit), look, 10);
       g.restore();
     }
     c.setAttribute('aria-hidden', 'true');
@@ -557,7 +557,7 @@ export class Menu {
   }
 
   private kitCanvas(kit: Kit, club: Club) {
-    // figurine de face, légèrement tournée, dessinée au double de la taille affichée
+    // joueur de face, légèrement tournée, dessinée au double de la taille affichée
     const c = document.createElement('canvas');
     c.className = 'kit';
     c.width = 300;
@@ -567,7 +567,7 @@ export class Menu {
     g.translate(150, 446);
     g.scale(10.5, 10.5);
     drawFigureShadow(g, pose);
-    drawFigure(g, pose, makeFigurePaint(kit), HAIR[0], 10);
+    drawFigure(g, pose, makeFigurePaint(kit), 10, 10);
     c.setAttribute('aria-label', `Tenue de ${club.name}`);
     c.setAttribute('role', 'img');
     return c;

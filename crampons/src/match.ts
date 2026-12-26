@@ -4,7 +4,6 @@ import { penaltyOrder, type Shootout } from './competition';
 import type { Club } from './data';
 import { Ball, Player, Role, Team } from './entities';
 import { Input } from './input';
-import { HAIR } from './figure';
 import { pickAwayKit, pickKeeperColor } from './kits';
 import { PenaltyScene } from './penalties';
 import { clamp, dist, lerp, norm } from './math';
@@ -67,11 +66,11 @@ const RESTART_LABEL: Record<RestartKind, string> = {
   penalty: 'Penalty !',
 };
 
-/** Apparence stable d'un joueur (cheveux, peau), tirée de son nom. */
+/** Nombre stable tiré du nom d'un joueur : il fixe son apparence d'un match à l'autre. */
 function lookOf(name: string) {
   let h = 2166136261;
   for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
-  return (h >>> 0) % HAIR.length;
+  return h >>> 0;
 }
 
 export class Match {
@@ -511,15 +510,19 @@ export class Match {
     if (at) [tx, ty] = at;
     else if (target) [tx, ty] = leadPoint(b.x, b.y, target);
     const d = dist(b.x, b.y, tx, ty);
+    // une touche se joue à la main
+    const byFoot = this.dead?.kind !== 'throw';
     // précision selon la passe : jusqu'à ±6° pour un piètre passeur
     const err = (1 - p.stat('pas')) * 0.1 * (Math.random() - 0.5);
     const [nx, ny] = rotate(norm(tx - b.x, ty - b.y), err);
     if (lofted || d > LOFT_D) {
       const sp = clamp(d * 0.95, 300, 640);
       const flight = d / sp;
+      if (byFoot) p.strike(nx, ny, sp);
       this.kick(p, nx * sp, ny * sp, (TUNING.gravity * flight) / 2);
     } else {
       const sp = groundPassSpeed(d);
+      if (byFoot) p.strike(nx, ny, sp);
       this.kick(p, nx * sp, ny * sp, 0);
     }
   }
@@ -536,6 +539,7 @@ export class Match {
     // un coup franc doit passer par-dessus le mur
     const lift = this.dead?.kind === 'freekick' ? Infinity : 60 + power * TUNING.shotLift;
     const under = (height + 0.5 * TUNING.gravity * time * time) / Math.max(time, 0.05);
+    p.strike(sx, sy, sp);
     this.kick(p, sx * sp, sy * sp, Math.min(lift, under), spin);
     this.trailOn = true;
     this.shotBy = p;

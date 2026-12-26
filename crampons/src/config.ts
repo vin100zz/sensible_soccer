@@ -1,4 +1,4 @@
-// Unités : 1 unité monde = 1 pixel à zoom 1. Les figurines gardent leur taille : plus M est grand, plus le
+// Unités : 1 unité monde = 1 pixel à zoom 1. Les joueurs gardent leur taille : plus M est grand, plus le
 // terrain paraît vaste autour d'elles. Les distances de jeu (passe, tir, marquage) s'expriment en M.
 export const M = 19;
 export const PITCH_W = 68 * M;

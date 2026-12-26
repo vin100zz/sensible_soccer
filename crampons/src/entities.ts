@@ -1,6 +1,6 @@
 import { BALL_R, BAR_Z, GOAL_DEPTH, GOAL_W, PITCH_H, PITCH_W, POST_R, TUNING } from './config';
 import type { Club, Kit, PlayerInfo } from './data';
-import { FigurePaint, makeFigurePaint } from './figure';
+import { FigurePaint, makeFigurePaint, STRIDE } from './figure';
 import { clamp } from './math';
 
 export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
@@ -21,7 +21,7 @@ export class Team {
   flankRun = 0;
   opponent!: Team;
 
-  /** peinture des figurines : joueurs de champ et gardien */
+  /** tenues prêtes à dessiner : joueurs de champ et gardien */
   readonly paint: FigurePaint;
   readonly keeperPaint: FigurePaint;
 
@@ -79,6 +79,10 @@ export class Player {
   state: PlayerState = 'run';
   stateT = 0;
   animT = 0;
+  /** geste de frappe : temps depuis le contact, ampleur (passe courte à tir) et direction du ballon */
+  kickT = 9;
+  kickPow = 0;
+  kickDir: [number, number] = [0, -1];
   touchCooldown = 0;
   aiTimer = 0;
   aiDir: [number, number] = [0, 0];
@@ -107,7 +111,7 @@ export class Player {
     readonly team: Team,
     readonly index: number,
     readonly role: Role,
-    /** apparence : couleur des cheveux de la figurine */
+    /** apparence : nombre stable d'où sont tirés peau, cheveux et chaussures */
     readonly variant: number,
     /** poste dans la formation : x de 0 à 1, profondeur d depuis son propre but */
     readonly base: { x: number; d: number },
@@ -137,6 +141,13 @@ export class Player {
     this.stateT = 0;
   }
 
+  /** Le pied frappe le ballon, qui part dans cette direction (unitaire) à cette vitesse. */
+  strike(dx: number, dy: number, speed: number) {
+    this.kickDir = [dx, dy];
+    this.kickT = 0;
+    this.kickPow = clamp(speed / 620, 0.6, 1);
+  }
+
   face(x: number, y: number) {
     const l = Math.hypot(x, y);
     if (l > 0.01) {
@@ -162,6 +173,7 @@ export class Player {
 
   update(dt: number) {
     this.stateT += dt;
+    this.kickT += dt;
     this.touchCooldown -= dt;
     this.stealT -= dt;
     const damp = (k: number) => {
@@ -190,7 +202,7 @@ export class Player {
     }
     this.x = clamp(this.x + this.vx * dt, -70, PITCH_W + 70);
     this.y = clamp(this.y + this.vy * dt, -60, PITCH_H + 60);
-    this.animT += (this.speed * dt) / 38;
+    this.animT += (this.speed * dt) / STRIDE;
   }
 }
 
