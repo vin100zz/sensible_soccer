@@ -2,6 +2,7 @@ import { BALL_R, BAR_Z, GOAL_DEPTH, GOAL_W, PITCH_H, PITCH_W, POST_R, TUNING } f
 import type { Club, Kit, PlayerInfo } from './data';
 import { FigurePaint, makeFigurePaint, STRIDE } from './figure';
 import { clamp } from './math';
+import { clubTactics, type Slot, type Tactics } from './tactics';
 
 export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
 export type PlayerState = 'run' | 'slide' | 'down' | 'dive' | 'hold' | 'celebrate';
@@ -19,6 +20,12 @@ export class Team {
   recent: Player[] = [];
   flank = 0;
   flankRun = 0;
+  /** dispositif et style de jeu du club */
+  readonly tactics: Tactics;
+  /** urgence selon le score et la minute : de -1 (gérer son avance) à 1 (tout pour marquer) */
+  urge = 0;
+  /** en défense : liberté du porteur adverse, de 0 (pressé) à 1 (il peut lancer dans le dos) */
+  threat = 0;
   opponent!: Team;
 
   /** tenues prêtes à dessiner : joueurs de champ et gardien */
@@ -34,6 +41,7 @@ export class Team {
     readonly up: boolean,
     readonly human: boolean,
   ) {
+    this.tactics = clubTactics(club);
     this.paint = makeFigurePaint(kit);
     this.keeperPaint = makeFigurePaint(kit, keeperColor);
   }
@@ -106,6 +114,8 @@ export class Player {
   /** tacle glissé en cours : le ballon a été touché, ce n'est plus une faute de toucher l'homme */
   slideWon = false;
   gotFrom: Player | null = null;
+  /** fraîcheur : 1 au coup d'envoi, baisse avec les courses selon l'endurance */
+  energy = 1;
 
   constructor(
     readonly team: Team,
@@ -113,8 +123,8 @@ export class Player {
     readonly role: Role,
     /** apparence : nombre stable d'où sont tirés peau, cheveux et chaussures */
     readonly variant: number,
-    /** poste dans la formation : x de 0 à 1, profondeur d depuis son propre but */
-    readonly base: { x: number; d: number },
+    /** poste dans la formation : x de 0 à 1 à l'écran, profondeur d depuis son propre but */
+    readonly base: Slot,
     readonly info: PlayerInfo,
   ) {}
 
@@ -127,9 +137,20 @@ export class Player {
     return clamp(((this.info[k] as number) - 1) / 19, 0, 1);
   }
 
-  /** vitesse de pointe : de 88 % (pointe à 1) à 114 % (pointe à 20) du réglage */
+  /** vitesse de pointe : de 88 % (pointe à 1) à 114 % (pointe à 20) du réglage, moins la fatigue */
   get topSpeed() {
-    return TUNING.playerSpeed * (0.88 + 0.26 * this.stat('pac'));
+    return TUNING.playerSpeed * (0.88 + 0.26 * this.stat('pac')) * this.freshness;
+  }
+
+  /** la fatigue se sent quand il reste moins de 70 % d'énergie : jusqu'à 14 % de vitesse en moins */
+  get freshness() {
+    return 0.86 + 0.14 * clamp(this.energy / 0.7, 0, 1);
+  }
+
+  /** Dépense d'énergie : elle croît vite avec l'allure, et un joueur endurant tient mieux. */
+  tire(dt: number) {
+    const effort = this.speed / TUNING.playerSpeed;
+    this.energy = Math.max(0, this.energy - (dt / TUNING.matchSeconds) * effort * effort * (1.7 - this.stat('sta')));
   }
 
   get accel() {

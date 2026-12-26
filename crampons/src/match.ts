@@ -7,6 +7,7 @@ import { Input } from './input';
 import { pickAwayKit, pickKeeperColor } from './kits';
 import { PenaltyScene } from './penalties';
 import { clamp, dist, lerp, norm } from './math';
+import { SHAPES } from './tactics';
 
 export type MatchState = 'play' | 'restart' | 'goal' | 'pens' | 'end';
 
@@ -42,20 +43,6 @@ export interface Restart {
 }
 
 // 4-4-2 vu depuis son propre but : x de gauche à droite, d = profondeur (0 = sa ligne de but)
-const FORMATION: { role: Role; x: number; d: number }[] = [
-  { role: 'GK', x: 0.5, d: 0.02 },
-  { role: 'DEF', x: 0.14, d: 0.2 },
-  { role: 'DEF', x: 0.38, d: 0.16 },
-  { role: 'DEF', x: 0.62, d: 0.16 },
-  { role: 'DEF', x: 0.86, d: 0.2 },
-  { role: 'MID', x: 0.14, d: 0.42 },
-  { role: 'MID', x: 0.38, d: 0.37 },
-  { role: 'MID', x: 0.62, d: 0.37 },
-  { role: 'MID', x: 0.86, d: 0.42 },
-  { role: 'FWD', x: 0.4, d: 0.6 },
-  { role: 'FWD', x: 0.6, d: 0.62 },
-];
-
 const RESTART_LABEL: Record<RestartKind, string> = {
   kickoff: "Coup d'envoi",
   throw: 'Touche',
@@ -135,11 +122,11 @@ export class Match {
     this.teamA.opponent = this.teamB;
     this.teamB.opponent = this.teamA;
     for (const team of [this.teamA, this.teamB]) {
-      FORMATION.forEach((f, i) => {
+      SHAPES[team.tactics.shape].forEach((f, i) => {
         const info = team.club.players[i];
         // la formation est donnée vu de son propre but : on la retourne pour l'équipe du haut
         const x = team.up ? f.x : 1 - f.x;
-        team.players.push(new Player(team, i, f.role, lookOf(info.name), { x, d: f.d }, info));
+        team.players.push(new Player(team, i, f.role, lookOf(info.name), { ...f, x }, info));
       });
     }
     this.all = [...this.teamA.players, ...this.teamB.players];
@@ -191,6 +178,7 @@ export class Match {
     this.extraTime = false;
     this.penalty = null;
     this.pens = null;
+    for (const p of this.all) p.energy = 1;
     this.kickoff(Math.random() < 0.5 ? this.teamA : this.teamB);
   }
 
@@ -230,7 +218,10 @@ export class Match {
     this.updateHuman(dt);
     updateTeamAI(this, this.teamA, dt);
     updateTeamAI(this, this.teamB, dt);
-    for (const p of this.all) p.update(dt);
+    for (const p of this.all) {
+      p.update(dt);
+      p.tire(dt);
+    }
     this.separate();
     const prevY = this.ball.y;
     this.ball.update(dt);

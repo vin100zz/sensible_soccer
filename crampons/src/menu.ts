@@ -1,4 +1,5 @@
 import { Club, clubRatings, clubSubtitle, drawLogo, GameData, Kit } from './data';
+import { clubTactics } from './tactics';
 import {
   COMP_NAMES,
   CompetitionState,
@@ -526,6 +527,8 @@ export class Menu {
     const next = arrowButton('Équipe suivante', 1, () => this.moveClub(i, 1));
     nameRow.append(logo, h('div', 'club-name', club.name), next);
     const sub = h('div', 'club-sub', clubSubtitle(club));
+    const { shape, label } = clubTactics(club);
+    const style = h('div', 'club-sub', `${shape} · ${label}`);
 
     const stats = h('div', 'stats');
     for (const r of clubRatings(club)) {
@@ -543,7 +546,7 @@ export class Menu {
       stats.append(row);
     }
     stats.style.setProperty('--seg-on', luminance(hexToRgb(color)) > 215 ? (kit.colors[1] !== color ? kit.colors[1] : '#1B2340') : color);
-    info.append(nameRow, sub, stats);
+    info.append(nameRow, sub, style, stats);
     body.append(kitBox, info);
 
     const lineup = h('ol', 'lineup');
