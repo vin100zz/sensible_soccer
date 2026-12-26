@@ -1,13 +1,14 @@
-// Unités : 1 unité monde = 1 pixel à zoom 1, 16 px par mètre.
-export const M = 16;
+// Unités : 1 unité monde = 1 pixel à zoom 1. Les figurines gardent leur taille : plus M est grand, plus le
+// terrain paraît vaste autour d'elles. Les distances de jeu (passe, tir, marquage) s'expriment en M.
+export const M = 19;
 export const PITCH_W = 68 * M;
 export const PITCH_H = 105 * M;
 export const MARGIN = 150;
 
 // Le but est un peu élargi par rapport au réel : c'est un jeu d'arcade.
-export const GOAL_W = 9 * M;
-export const GOAL_DEPTH = 2.2 * M;
-export const BAR_Z = 2.6 * M;
+export const GOAL_W = 7.9 * M;
+export const GOAL_DEPTH = 2 * M;
+export const BAR_Z = 2.2 * M;
 export const POST_R = 4;
 export const BALL_R = 5.5;
 
@@ -28,9 +29,10 @@ export const INK = '#1B2340';
 
 // Réglages modifiables en direct depuis le panneau (Échap).
 export const TUNING = {
-  playerSpeed: 165,
-  playerAccel: 1100,
-  dribbleSlow: 0.9,
+  viewWidth: 1320,
+  playerSpeed: 126,
+  playerAccel: 650,
+  dribbleSlow: 0.86,
   magnet: 16,
   controlSpeed: 430,
   standTackle: 1,
@@ -49,9 +51,11 @@ export const TUNING = {
   liftControl: 420,
   tackleSpeed: 270,
   aiSpeed: 0.93,
-  aiReaction: 0.22,
+  aiReaction: 0.3,
+  aiPress: 1,
+  aiPatience: 1,
   keeperReach: 360,
-  matchSeconds: 180,
+  matchSeconds: 300,
 };
 
 export type TuningKey = keyof typeof TUNING;
@@ -59,6 +63,7 @@ export type TuningKey = keyof typeof TUNING;
 export const TUNING_DEFAULTS = { ...TUNING };
 
 export const TUNING_SPEC: { key: TuningKey; label: string; min: number; max: number; step: number }[] = [
+  { key: 'viewWidth', label: 'Largeur de terrain visible (caméra)', min: 800, max: 1700, step: 20 },
   { key: 'playerSpeed', label: 'Vitesse des joueurs', min: 80, max: 260, step: 5 },
   { key: 'playerAccel', label: 'Accélération', min: 300, max: 2500, step: 50 },
   { key: 'dribbleSlow', label: 'Freinage en dribble', min: 0.5, max: 1, step: 0.02 },
@@ -78,6 +83,8 @@ export const TUNING_SPEC: { key: TuningKey; label: string; min: number; max: num
   { key: 'liftControl', label: 'Effet haut / bas', min: 0, max: 1000, step: 20 },
   { key: 'aiSpeed', label: "Vitesse de l'ordinateur", min: 0.6, max: 1.1, step: 0.01 },
   { key: 'aiReaction', label: "Temps de réaction de l'ordinateur (s)", min: 0.05, max: 0.8, step: 0.01 },
+  { key: 'aiPress', label: 'Agressivité du pressing', min: 0.3, max: 2.5, step: 0.1 },
+  { key: 'aiPatience', label: "Patience de l'ordinateur avec le ballon", min: 0.3, max: 2.5, step: 0.1 },
   { key: 'keeperReach', label: 'Plongeon des gardiens', min: 150, max: 600, step: 10 },
   { key: 'matchSeconds', label: 'Durée du match (s)', min: 60, max: 600, step: 30 },
 ];

@@ -36,7 +36,8 @@ export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private camX = W / 2;
   private camY = H / 2;
-  private zoom = 1;
+  /** 0 tant que la première image n'est pas cadrée */
+  private zoom = 0;
   private cssW = 0;
   private cssH = 0;
   private dpr = 1;
@@ -61,7 +62,6 @@ export class Renderer {
     this.canvas.height = Math.round(this.cssH * this.dpr);
     this.canvas.style.width = `${this.cssW}px`;
     this.canvas.style.height = `${this.cssH}px`;
-    this.zoom = Math.min(this.cssW / 900, this.cssH / 540);
   }
 
   private makeNetPattern() {
@@ -82,6 +82,10 @@ export class Renderer {
   // ————— caméra —————
 
   private updateCamera(m: Match, dt: number) {
+    // plan large pendant le jeu, resserré sur le but pendant la séance de tirs au but
+    const view = m.state === 'pens' ? 1000 : TUNING.viewWidth;
+    const zoom = Math.min(this.cssW / view, this.cssH / (view * 0.5625));
+    this.zoom = this.zoom ? this.zoom + (zoom - this.zoom) * Math.min(1, dt * 3) : zoom;
     const b = m.ball;
     const tx = b.x + b.vx * 0.25;
     const ty = b.y - b.z * Z_PROJ + b.vy * 0.3;
@@ -126,7 +130,10 @@ export class Renderer {
     const s = clamp(1 - b.z / 160, 0.45, 1);
     this.shadow(b.x, b.y, BALL_R * s, 2.6 * s, 0.32 * s);
     if (m.state === 'play' || m.state === 'restart' || m.state === 'pens') this.drawMarker(m.human);
+    const mate = m.aimedMate;
+    if (mate) this.drawPassMark(mate);
     this.drawTrail(m);
+    if (m.offsideCall && m.state === 'restart') this.drawOffside(m.offsideCall);
 
     // personnages et ballon triés par profondeur
     const items: { y: number; draw: () => void }[] = [];
@@ -171,7 +178,7 @@ export class Renderer {
 
   private drawPitch() {
     const ctx = this.ctx;
-    const band = 84;
+    const band = H / 14;
     for (let y = -MARGIN - band * 2; y < H + MARGIN + band; y += band) {
       ctx.fillStyle = Math.floor(y / band) % 2 === 0 ? '#3f9e51' : '#48aa5b';
       ctx.fillRect(-MARGIN - 400, y, W + 2 * MARGIN + 800, band);
@@ -284,6 +291,35 @@ export class Renderer {
     ctx.beginPath();
     ctx.ellipse(p.x, p.y, 16, 6, 0, 0, Math.PI * 2);
     ctx.stroke();
+  }
+
+  /** Hors-jeu sifflé : la ligne au départ du ballon, et où se trouvait l'attaquant. */
+  private drawOffside(c: { x: number; y: number; lineY: number }) {
+    const ctx = this.ctx;
+    ctx.strokeStyle = ACCENT;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 9]);
+    ctx.beginPath();
+    ctx.moveTo(0, c.lineY);
+    ctx.lineTo(W, c.lineY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#E5484D';
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, 17, 8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  /** Coéquipier que servirait une passe : un arc discret à ses pieds. */
+  private drawPassMark(p: Player) {
+    const ctx = this.ctx;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, 15, 6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   /** Les grands paraissent un peu plus grands : ±10 % entre 165 et 200 cm. */

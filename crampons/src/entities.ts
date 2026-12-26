@@ -10,7 +10,15 @@ export class Team {
   players: Player[] = [];
   score = 0;
   chaser: Player | null = null;
-  chaserTimer = 0;
+  /** deuxième défenseur sur le ballon */
+  cover: Player | null = null;
+  planTimer = 0;
+  /** déploiement du bloc : 0 replié en défense, 1 déployé avec le ballon */
+  attack = 0.5;
+  /** possession en cours : derniers receveurs, et touches consécutives dans le même couloir */
+  recent: Player[] = [];
+  flank = 0;
+  flankRun = 0;
   opponent!: Team;
 
   /** peinture des figurines : joueurs de champ et gardien */
@@ -77,6 +85,21 @@ export class Player {
   holdT = 0;
   /** délai avant une nouvelle tentative de récupération au contact */
   stealT = 0;
+  /** défense : adversaire à surveiller, et rythme des tentatives au contact */
+  mark: Player | null = null;
+  lungeT = 0.5;
+  /** attaque sans ballon : endroit où se démarquer, prochaine réflexion, appel en cours (> 0) */
+  spotX = 0;
+  spotY = 0;
+  offT = 0;
+  runT = 0;
+  /** marge gardée sur la ligne de hors-jeu, en mètres (négative : il se laisse prendre) */
+  runLead = 1;
+  /** profondeur à ne pas dépasser, telle qu'il l'a vue au dernier coup d'œil */
+  lineSeen = 0.5;
+  /** porteur : temps passé avec le ballon et auteur de la passe reçue */
+  ownT = 0;
+  gotFrom: Player | null = null;
 
   constructor(
     readonly team: Team,

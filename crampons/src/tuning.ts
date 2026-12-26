@@ -1,6 +1,7 @@
 import { TUNING, TUNING_DEFAULTS, TUNING_SPEC, TuningKey } from './config';
 
-const STORAGE_KEY = 'crampons.tuning';
+// à changer quand l'échelle du jeu change : d'anciens réglages n'auraient plus de sens
+const STORAGE_KEY = 'crampons.tuning.2';
 
 /** Réglages sauvegardés dans le navigateur, s'il y en a. */
 export function restoreTuning() {
