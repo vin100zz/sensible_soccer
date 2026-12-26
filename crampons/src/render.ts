@@ -484,7 +484,7 @@ export class Renderer {
         ? m.penalty.humanShoots
           ? '←/→ : viser · ↑ : en lucarne · ↓ : à ras de terre · Espace maintenu puis relâché : frapper (plus fort, moins précis)'
           : 'Tu es le gardien · ←/→ : te décaler · Espace + ← ou → : plonger, une seule fois, pendant l’élan du tireur'
-        : 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause';
+        : (m.setPieceHelp ?? 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause');
       ctx.font = `800 13px ${UI}`;
       const tw = ctx.measureText(help).width;
       ctx.fillStyle = 'rgba(27,35,64,0.72)';

@@ -99,6 +99,8 @@ export class Player {
   lineSeen = 0.5;
   /** porteur : temps passé avec le ballon et auteur de la passe reçue */
   ownT = 0;
+  /** tacle glissé en cours : le ballon a été touché, ce n'est plus une faute de toucher l'homme */
+  slideWon = false;
   gotFrom: Player | null = null;
 
   constructor(
