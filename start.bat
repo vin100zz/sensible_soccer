@@ -1,6 +1,6 @@
 @echo off
 rem Lance Sensible Opus en local et ouvre le jeu dans le navigateur.
-cd /d "%~dp0crampons"
+cd /d "%~dp0sensible-opus"
 
 where npm >nul 2>nul || (
   echo Node.js est introuvable. Installez-le depuis https://nodejs.org puis relancez start.bat.

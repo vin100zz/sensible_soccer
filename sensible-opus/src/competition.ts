@@ -78,7 +78,7 @@ export const COMP_NAMES: Record<CompKind, string> = {
   euro: 'Euro',
 };
 
-const STORAGE_KEY = 'crampons.competition';
+const STORAGE_KEY = 'sensible-opus.competition';
 const GROUP_LETTERS = 'ABCDEFGH';
 
 function shuffle<T>(a: T[]): T[] {

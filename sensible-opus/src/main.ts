@@ -7,11 +7,13 @@ import { Input } from './input';
 import { Match } from './match';
 import { Menu } from './menu';
 import { Renderer } from './render';
+import { migrateStorage } from './storage';
 import { restoreTuning, TuningPanel } from './tuning';
 
 const STEP = 1 / 60;
 
 async function boot() {
+  migrateStorage();
   restoreTuning();
   const fonts = Promise.all([...['800 40px "Bricolage Grotesque"', '500 16px "Instrument Sans"', '600 16px "Instrument Sans"'].map((f) => document.fonts.load(f))]);
   const [atlas, data] = await Promise.all([
@@ -142,8 +144,8 @@ async function boot() {
   };
   requestAnimationFrame(frame);
 
-  // accès pour le débogage depuis la console : crampons.step(60) avance d'une seconde
-  (window as unknown as { crampons: unknown }).crampons = {
+  // accès pour le débogage depuis la console : sensibleOpus.step(60) avance d'une seconde
+  (window as unknown as { sensibleOpus: unknown }).sensibleOpus = {
     get match() {
       return match;
     },

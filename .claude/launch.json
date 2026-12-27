@@ -2,9 +2,9 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "crampons",
+      "name": "sensible-opus",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "crampons", "run", "dev"],
+      "runtimeArgs": ["--prefix", "sensible-opus", "run", "dev"],
       "port": 5173
     }
   ]

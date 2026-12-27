@@ -14,8 +14,8 @@ import { jerseyCanvas } from './jersey';
 import { pickAwayKit } from './kits';
 import css from './menu.css?inline';
 
-const STORAGE_KEY = 'crampons.clubs';
-const PICK_KEY = 'crampons.pick.';
+const STORAGE_KEY = 'sensible-opus.clubs';
+const PICK_KEY = 'sensible-opus.pick.';
 const POS_LABEL: Record<string, string> = { GK: 'G', DL: 'DG', DC: 'DC', DR: 'DD', ML: 'MG', MC: 'MC', MR: 'MD', ST: 'BU' };
 
 export type Mode = 'friendly' | CompKind;
