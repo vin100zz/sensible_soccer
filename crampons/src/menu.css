@@ -8,7 +8,8 @@
   font: 500 16px/1.4 "Instrument Sans", "Segoe UI", sans-serif;
 }
 #menu *, #hub * { box-sizing: border-box; }
-#menu[hidden], #hub[hidden] { display: none; }
+/* !important : les écrans posent leur propre display, qui sinon garderait le menu affiché pendant le match */
+#menu[hidden], #hub[hidden] { display: none !important; }
 #menu h1, #menu h2, #hub h1, #hub h2, #hub h3 { margin: 0; font-family: var(--title); font-weight: 800; letter-spacing: -0.025em; }
 #menu button, #hub button { font: inherit; color: inherit; cursor: pointer; }
 #menu button:focus-visible, #hub button:focus-visible { outline: 2px solid var(--chalk); outline-offset: 3px; }
