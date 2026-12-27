@@ -5,7 +5,7 @@ import { clamp } from './math';
 import { clubTactics, type Slot, type Tactics } from './tactics';
 
 export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
-export type PlayerState = 'run' | 'slide' | 'down' | 'dive' | 'hold' | 'celebrate';
+export type PlayerState = 'run' | 'slide' | 'down' | 'dive' | 'plunge' | 'hold' | 'celebrate';
 
 export class Team {
   players: Player[] = [];
@@ -26,6 +26,9 @@ export class Team {
   urge = 0;
   /** en défense : liberté du porteur adverse, de 0 (pressé) à 1 (il peut lancer dans le dos) */
   threat = 0;
+  /** joueur de la deuxième ligne qui monte dans la surface sur cette attaque, tiré au sort une fois par possession */
+  raider: Player | null = null;
+  raidSet = false;
   opponent!: Team;
 
   /** tenues prêtes à dessiner : joueurs de champ et gardien */
@@ -114,6 +117,17 @@ export class Player {
   /** tacle glissé en cours : le ballon a été touché, ce n'est plus une faute de toucher l'homme */
   slideWon = false;
   gotFrom: Player | null = null;
+  /** porteur sur l'aile : il repique vers l'axe pour frapper au lieu de déborder */
+  cutIn = false;
+  /** crochet : délai avant le prochain, élan de celui qui passe, contre-pied de celui qui est passé */
+  feintT = 0;
+  burstT = 0;
+  beatT = 0;
+  /** geste du crochet, pour l'affichage : temps écoulé et côté, -1 ou 1 */
+  trickT = 9;
+  trickSide = 1;
+  /** ballon sur lequel il a déjà tenté sa chance (contre, volée, tête plongeante) : numéro de la touche */
+  triedOn = -1;
   /** fraîcheur : 1 au coup d'envoi, baisse avec les courses selon l'endurance */
   energy = 1;
 
@@ -139,7 +153,7 @@ export class Player {
 
   /** vitesse de pointe : de 88 % (pointe à 1) à 114 % (pointe à 20) du réglage, moins la fatigue */
   get topSpeed() {
-    return TUNING.playerSpeed * (0.88 + 0.26 * this.stat('pac')) * this.freshness;
+    return TUNING.playerSpeed * (0.88 + 0.26 * this.stat('pac')) * this.freshness * (this.beatT > 0 ? 0.4 : this.burstT > 0 ? 1.12 : 1);
   }
 
   /** la fatigue se sent quand il reste moins de 70 % d'énergie : jusqu'à 14 % de vitesse en moins */
@@ -197,6 +211,10 @@ export class Player {
     this.kickT += dt;
     this.touchCooldown -= dt;
     this.stealT -= dt;
+    this.feintT -= dt;
+    this.burstT -= dt;
+    this.beatT -= dt;
+    this.trickT += dt;
     const damp = (k: number) => {
       const f = Math.exp(-k * dt);
       this.vx *= f;
@@ -214,6 +232,10 @@ export class Player {
       case 'dive':
         damp(2.5);
         if (this.stateT > 0.75) this.setState('run');
+        break;
+      case 'plunge':
+        damp(this.stateT > 0.3 ? 6 : 1);
+        if (this.stateT > 0.85) this.setState('run');
         break;
       case 'hold':
       case 'celebrate':
@@ -244,6 +266,8 @@ export class Ball {
   dribbler: Player | null = null;
   /** dans les filets : 0 non, -1 but du haut, +1 but du bas */
   inNet = 0;
+  /** il vient de toucher un poteau ou la barre ; remis à faux par le match */
+  hitPost = false;
 
   get speed() {
     return Math.hypot(this.vx, this.vy);
@@ -372,6 +396,7 @@ export class Ball {
           if (vn < 0) {
             this.vx -= 1.6 * vn * nx;
             this.vy -= 1.6 * vn * ny;
+            if (vn < -150) this.hitPost = true;
           }
           this.x = px + nx * min;
           this.y = lineY + ny * min;
@@ -384,6 +409,7 @@ export class Ball {
       this.vy = -this.vy * 0.5;
       this.y = lineY - out;
       this.vz = Math.abs(this.vz) * 0.4 + 40;
+      this.hitPost = true;
     }
 
     if (this.inNet === out) {

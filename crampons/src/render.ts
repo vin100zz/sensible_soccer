@@ -31,6 +31,8 @@ const H = PITCH_H;
 const LINE = 'rgba(255,255,255,0.92)';
 /** durée du geste après le contact pour une frappe appuyée, en secondes ; plus court sur une passe */
 const KICK_TIME = 0.42;
+/** durée d'un passement de jambe */
+const TRICK_TIME = 0.4;
 const DISPLAY = '"Lilita One", "Nunito", sans-serif';
 const UI = 'Nunito, system-ui, sans-serif';
 
@@ -355,6 +357,9 @@ export class Renderer {
       [pose.fx, pose.fy] = p.kickDir;
       pose.kick = p.kickT / (KICK_TIME * p.kickPow);
       pose.kickPow = p.kickPow;
+    } else if (p.trickT < TRICK_TIME) {
+      pose.trick = p.trickT / TRICK_TIME;
+      pose.trickSide = p.trickSide;
     }
     return pose;
   }
@@ -546,8 +551,9 @@ export class Renderer {
       ctx.scale(s, s);
       this.text('BUT !', 0, 0, `120px ${DISPLAY}`, ACCENT, 'center', 16);
       ctx.restore();
-      const who = m.scorerName ? `${m.scorerName} (${m.lastScorer!.name})` : `${m.lastScorer!.name}, contre son camp`;
+      const who = m.scorerName ? `${m.scorerName} (${m.lastScorer!.name})` : `${m.ownGoalBy}, contre son camp`;
       this.text(who, cxs, this.cssH * 0.38 + 90, `800 22px ${UI}`, '#fff', 'center', 6);
+      if (m.scoredHow) this.text(m.scoredHow, cxs, this.cssH * 0.38 + 122, `800 18px ${UI}`, ACCENT, 'center', 5);
     } else if (m.messageT > 0 && m.state !== 'end') {
       this.text(m.message, cxs, this.cssH * 0.22, `44px ${DISPLAY}`, '#fff', 'center', 10);
     }

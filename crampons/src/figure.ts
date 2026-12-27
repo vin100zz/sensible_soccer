@@ -95,7 +95,7 @@ export function makeFigurePaint(kit: Kit, keeper?: string): FigurePaint {
 /** Où sont les mains d'un gardien allongé, depuis ses pieds, du côté du plongeon. */
 export const DIVE_REACH = 29;
 
-export type FigureState = 'run' | 'slide' | 'down' | 'dive' | 'hold' | 'celebrate';
+export type FigureState = 'run' | 'slide' | 'down' | 'dive' | 'plunge' | 'hold' | 'celebrate';
 
 /** Ce qu'il faut savoir du joueur à dessiner. */
 export interface FigurePose {
@@ -114,6 +114,9 @@ export interface FigurePose {
   kick?: number;
   /** ampleur du geste, de 0 à 1 */
   kickPow?: number;
+  /** crochet : avancement du geste, de 0 à 1, et côté ; absent sinon */
+  trick?: number;
+  trickSide?: number;
   /** horloge en secondes, pour la respiration à l'arrêt */
   clock?: number;
 }
@@ -272,6 +275,29 @@ function skeleton(p: FigurePose): Skeleton {
       pelvis = [dir * LEG * 0.75 * q, 0, lerp(LEG * 0.9, lerp(9.5, 3.2, land), q)];
       break;
     }
+    case 'plunge': {
+      // tête plongeante : le corps à l'horizontale vers l'avant, bras le long du buste, puis réception au sol
+      const q = Math.min(1, p.stateT * 9);
+      const land = smooth(0.22, 0.42, p.stateT);
+      const rise = smooth(0.62, 0.85, p.stateT);
+      // un peu en travers de l'écran, sinon il a l'air debout
+      const across = Math.hypot(Math.max(0.6, Math.abs(p.fx)), p.fy * 0.75);
+      const dx = ((p.fx < 0 ? -1 : 1) * Math.max(0.6, Math.abs(p.fx))) / across;
+      const dy = (p.fy * 0.75) / across;
+      front = [dx, dy, 0];
+      right = [-dy, dx, 0];
+      lean = lerp(lerp(1.32, 1.5, land) * q, 0.5, rise);
+      thigh[0] = lerp(-1.15 * q, 0.8, rise);
+      knee[0] = lerp(0.5, 1.6, rise);
+      thigh[1] = lerp(-1.4 * q, -0.3, rise);
+      knee[1] = lerp(0.15, 1.2, rise);
+      arm[0] = arm[1] = lerp(lerp(-0.7, 2.2, land), 0.4, rise);
+      elbow[0] = elbow[1] = 0.45;
+      out[0] = out[1] = 0.6;
+      spread = 0.14;
+      pelvis = [0, 0, lerp(lerp(LEG * 0.9, lerp(9.5, 2.4, land), q), LEG * 0.62, rise)];
+      break;
+    }
     case 'hold':
       // ballon serré contre la poitrine
       arm[0] = arm[1] = 0.35;
@@ -311,6 +337,16 @@ function skeleton(p: FigurePose): Skeleton {
         out[0] = to(out[0], [[0, 0.45]]);
         out[1] = to(out[1], [[0, 0.75]]);
         lean = to(lean, [[-0.5, 0.1], [0.1, -0.08], [0.45, -0.24], [1, 0.05]]);
+      } else if (p.trick !== undefined) {
+        // passement de jambe : le corps penche d'un côté, la jambe contourne le ballon, puis il part de l'autre
+        const sway = Math.sin(p.trick * Math.PI * 2) * (p.trickSide ?? 1);
+        const a = -0.42 * sway;
+        [up, right] = [mix(up, Math.cos(a), right, Math.sin(a)), mix(right, Math.cos(a), up, -Math.sin(a))];
+        spread += 0.42 * Math.abs(sway);
+        const leg = sway > 0 ? 0 : 1;
+        thigh[leg] = lerp(thigh[leg], 0.75, Math.abs(sway));
+        knee[leg] = lerp(knee[leg], 0.5, Math.abs(sway));
+        out[0] = out[1] = 0.18 + 0.6 * Math.abs(sway);
       }
       break;
   }
