@@ -33,6 +33,7 @@ const LINE = 'rgba(255,255,255,0.92)';
 const KICK_TIME = 0.42;
 /** durée d'un passement de jambe */
 const TRICK_TIME = 0.4;
+const RED_CARD = '#E5372B';
 const DISPLAY = '"Lilita One", "Nunito", sans-serif';
 const UI = 'Nunito, system-ui, sans-serif';
 
@@ -373,6 +374,24 @@ export class Renderer {
   private drawPlayer(p: Player, m: Match) {
     const paint = p.role === 'GK' ? p.team.keeperPaint : p.team.paint;
     drawFigure(this.ctx, this.pose(p, m), paint, p.variant, p.info.num, this.sizeOf(p));
+    if (p.cardT > 0) this.drawCard(p);
+  }
+
+  /** Carton brandi au-dessus du joueur fautif. */
+  private drawCard(p: Player) {
+    const ctx = this.ctx;
+    const pop = Math.min(1, (2.6 - p.cardT) * 6);
+    ctx.save();
+    ctx.translate(p.x, p.y - 58 - 6 * pop);
+    ctx.rotate(0.14);
+    ctx.scale(pop, pop);
+    ctx.fillStyle = INK;
+    this.roundRect(-8.5, -11.5, 17, 23, 3.5);
+    ctx.fill();
+    ctx.fillStyle = p.cardRed ? RED_CARD : ACCENT;
+    this.roundRect(-6, -9, 12, 18, 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   /** Position affichée du ballon : dans les mains du gardien quand il l'a capté en plongeant. */
@@ -503,6 +522,13 @@ export class Renderer {
         ctx.fill();
         drawLogo(ctx, this.data, team.club, cx + 7, y + h / 2 - 13, 26);
         this.text(label, cx + 36 + (w - 36) / 2, y + h / 2 + 1, `22px ${DISPLAY}`, fg, 'center');
+        // un petit carton rouge par joueur expulsé
+        for (let i = 0; i < team.reds; i++) {
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(cx + w - 9 - i * 10, y + h - 13, 8, 11);
+          ctx.fillStyle = RED_CARD;
+          ctx.fillRect(cx + w - 8 - i * 10, y + h - 12, 6, 9);
+        }
       } else {
         this.text(label, cx + w / 2, y + h / 2 + 1, `22px ${DISPLAY}`, fg, 'center');
       }
@@ -617,6 +643,11 @@ export class Renderer {
         .filter((g) => g.team === team)
         .slice(0, 6)
         .forEach((g, i) => this.text(`${g.name} ${g.minute}'`, x, cy + 48 + i * 22, `800 16px ${UI}`, '#C9D2EE', align));
+      const row = Math.min(6, m.goals.filter((g) => g.team === team).length);
+      m.sentOff
+        .filter((s) => s.team === team)
+        .slice(0, 6 - row)
+        .forEach((s, i) => this.text(`${s.name} ${s.minute}' (exclu)`, x, cy + 48 + (row + i) * 22, `800 16px ${UI}`, '#FF8A7A', align));
     }
     let bottom = cy + 200;
     if (m.pens) bottom = this.drawShootout(m, cx, cy + 200) + 50;

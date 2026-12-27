@@ -7,7 +7,11 @@ import { clubTactics, type Slot, type Tactics } from './tactics';
 export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
 export type PlayerState = 'run' | 'slide' | 'down' | 'dive' | 'plunge' | 'hold' | 'celebrate';
 
+/** les écarts de niveau sont creusés autour d'un joueur moyen (0,65), pour qu'un grand joueur se remarque */
+const CONTRAST = 1.35;
+
 export class Team {
+  /** joueurs sur le terrain : le gardien d'abord, sans les expulsés */
   players: Player[] = [];
   score = 0;
   chaser: Player | null = null;
@@ -29,6 +33,17 @@ export class Team {
   /** joueur de la deuxième ligne qui monte dans la surface sur cette attaque, tiré au sort une fois par possession */
   raider: Player | null = null;
   raidSet = false;
+  /** meneur de jeu ou buteur vedette, que l'équipe cherche en priorité, et son écart avec les autres, de 0 à 1 */
+  star: Player | null = null;
+  starK = 0;
+  /** chasse au ballon, de 0 à 1 : pressing haut ou harcèlement juste après une perte */
+  hunt = 0;
+  /** temps écoulé depuis la perte du ballon, et contre-attaque en cours (> 0) */
+  lostT = 9;
+  breakT = 0;
+  had = false;
+  /** joueurs expulsés */
+  reds = 0;
   opponent!: Team;
 
   /** tenues prêtes à dessiner : joueurs de champ et gardien */
@@ -128,17 +143,24 @@ export class Player {
   trickSide = 1;
   /** ballon sur lequel il a déjà tenté sa chance (contre, volée, tête plongeante) : numéro de la touche */
   triedOn = -1;
+  /** cartons : jaunes reçus, puis carton montré à l'écran (temps restant, couleur) */
+  yellow = 0;
+  cardT = 0;
+  cardRed = false;
+  /** destination lissée du replacement, pour courir en courbe plutôt que par à-coups */
+  goX = NaN;
+  goY = NaN;
   /** fraîcheur : 1 au coup d'envoi, baisse avec les courses selon l'endurance */
   energy = 1;
 
   constructor(
     readonly team: Team,
     readonly index: number,
-    readonly role: Role,
+    public role: Role,
     /** apparence : nombre stable d'où sont tirés peau, cheveux et chaussures */
     readonly variant: number,
     /** poste dans la formation : x de 0 à 1 à l'écran, profondeur d depuis son propre but */
-    readonly base: Slot,
+    public base: Slot,
     readonly info: PlayerInfo,
   ) {}
 
@@ -146,9 +168,10 @@ export class Player {
     return Math.hypot(this.vx, this.vy);
   }
 
-  /** note de 1 à 20 ramenée entre 0 et 1 */
+  /** note de 1 à 20 ramenée entre 0 et 1 ; hors qualités physiques, les écarts sont accentués */
   stat(k: keyof PlayerInfo) {
-    return clamp(((this.info[k] as number) - 1) / 19, 0, 1);
+    const v = ((this.info[k] as number) - 1) / 19;
+    return clamp(k === 'pac' || k === 'acc' || k === 'sta' ? v : 0.65 + (v - 0.65) * CONTRAST, 0, 1);
   }
 
   /** vitesse de pointe : de 88 % (pointe à 1) à 114 % (pointe à 20) du réglage, moins la fatigue */
@@ -156,15 +179,15 @@ export class Player {
     return TUNING.playerSpeed * (0.88 + 0.26 * this.stat('pac')) * this.freshness * (this.beatT > 0 ? 0.4 : this.burstT > 0 ? 1.12 : 1);
   }
 
-  /** la fatigue se sent quand il reste moins de 70 % d'énergie : jusqu'à 14 % de vitesse en moins */
+  /** la fatigue se sent quand il reste moins de 65 % d'énergie : jusqu'à 22 % de vitesse en moins */
   get freshness() {
-    return 0.86 + 0.14 * clamp(this.energy / 0.7, 0, 1);
+    return 0.78 + 0.22 * clamp(this.energy / 0.65, 0, 1);
   }
 
   /** Dépense d'énergie : elle croît vite avec l'allure, et un joueur endurant tient mieux. */
   tire(dt: number) {
     const effort = this.speed / TUNING.playerSpeed;
-    this.energy = Math.max(0, this.energy - (dt / TUNING.matchSeconds) * effort * effort * (1.7 - this.stat('sta')));
+    this.energy = Math.max(0, this.energy - (dt / TUNING.matchSeconds) * effort * effort * (2 - 1.4 * this.stat('sta')));
   }
 
   get accel() {
@@ -215,6 +238,7 @@ export class Player {
     this.burstT -= dt;
     this.beatT -= dt;
     this.trickT += dt;
+    this.cardT -= dt;
     const damp = (k: number) => {
       const f = Math.exp(-k * dt);
       this.vx *= f;

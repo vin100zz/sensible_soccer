@@ -31,8 +31,13 @@ const OWN_GOAL = 0.2;
 const BLOCK_R = 18;
 /** avantage de l'attaquant dans les duels aériens devant le but */
 const AERIAL = 0.2;
-/** imprécision des têtes au but */
-const HEAD_SPREAD = 75;
+/** imprécision des têtes au but, à neuf mètres : elle grandit avec la distance */
+const HEAD_SPREAD = 62;
+/** temps additionnel maximal pour laisser finir une action, en secondes */
+const ADDED = 9;
+/** risque de carton jaune : tacle glissé en retard, joueur accroché */
+const BOOK_SLIDE = 0.36;
+const BOOK_TRIP = 0.18;
 
 function rotate([x, y]: [number, number], a: number): [number, number] {
   const c = Math.cos(a);
@@ -106,6 +111,12 @@ export class Match {
   scoredHow = '';
   /** liste des buts, pour l'écran de fin */
   goals: { team: Team; name: string; minute: number }[] = [];
+  /** expulsions, pour l'écran de fin */
+  sentOff: { team: Team; name: string; minute: number }[] = [];
+  /** joueur qui vient de recevoir un carton rouge : il sort pendant l'arrêt de jeu */
+  private leaving: Player | null = null;
+  /** les onze de départ de chaque équipe, avec leur poste */
+  private squads: { team: Team; list: { p: Player; role: Role; base: Player['base'] }[] }[] = [];
   /** prolongation en cours ou jouée */
   extraTime = false;
   /** séance de tirs au but, après une prolongation sans vainqueur : en cours, puis son résultat */
@@ -128,6 +139,8 @@ export class Match {
   masked = false;
   /** deuxième ballon : temps pendant lequel une parade, un contre ou un poteau laisse le ballon à qui le veut */
   loose = 0;
+  /** temps de jeu écoulé depuis le dernier tir : quand rien ne se passe, les équipes se découvrent */
+  sinceShot = 0;
   /** numéro de la touche en cours, pour qu'un joueur ne tente sa chance qu'une fois sur un même ballon */
   private touchId = 0;
   private switchCooldown = 0;
@@ -155,7 +168,13 @@ export class Match {
         team.players.push(new Player(team, i, f.role, lookOf(info.name), { ...f, x }, info));
       });
     }
-    this.all = [...this.teamA.players, ...this.teamB.players];
+    for (const t of [this.teamA, this.teamB]) {
+      const field = t.players.filter((p) => p.role !== 'GK');
+      const mean = field.reduce((s, p) => s + p.info.ca, 0) / field.length;
+      t.star = field.filter((p) => p.role !== 'DEF').reduce((a, p) => (p.info.ca > a.info.ca ? p : a));
+      t.starK = clamp((t.star.info.ca - mean) / 22, 0, 1);
+    }
+    this.squads = [this.teamA, this.teamB].map((team) => ({ team, list: team.players.map((p) => ({ p, role: p.role, base: p.base })) }));
     this.human = this.teamA.players[9];
     this.startMatch();
   }
@@ -204,7 +223,14 @@ export class Match {
     this.extraTime = false;
     this.penalty = null;
     this.pens = null;
-    for (const p of this.all) p.energy = 1;
+    this.sentOff = [];
+    this.leaving = null;
+    this.sinceShot = 0;
+    for (const { team, list } of this.squads) {
+      team.reds = 0;
+      team.players = list.map(({ p, role, base }) => Object.assign(p, { role, base, yellow: 0, cardT: 0, energy: 1 }));
+    }
+    this.all = [...this.teamA.players, ...this.teamB.players];
     this.kickoff(Math.random() < 0.5 ? this.teamA : this.teamB);
   }
 
@@ -219,8 +245,12 @@ export class Match {
   }
 
   private updatePlay(dt: number) {
-    if (!this.dead) this.clock += dt;
-    if (this.clock >= TUNING.matchSeconds * (this.extraTime ? 4 / 3 : 1)) {
+    if (!this.dead) {
+      this.clock += dt;
+      this.sinceShot += dt;
+    }
+    const over = this.clock - TUNING.matchSeconds * (this.extraTime ? 4 / 3 : 1);
+    if (over >= 0 && (over > ADDED || !this.lively)) {
       const level = this.teamA.score === this.teamB.score;
       if (this.opts.knockout && level && !this.extraTime) {
         // prolongation : deux fois quinze minutes, ramenées au tiers de la durée du match
@@ -261,6 +291,15 @@ export class Match {
     this.updateTrail();
     this.checkBall(prevY);
     this.updateSwitch();
+  }
+
+  /** Action chaude : l'arbitre attend qu'elle se termine avant de siffler la fin. */
+  private get lively() {
+    const b = this.ball;
+    if (this.dead) return this.dead.kind === 'penalty' || (this.dead.kind === 'freekick' && freeKickRange(this.dead));
+    if (b.holder || !this.control) return false;
+    if (this.shotBy || this.loose > 0) return true;
+    return Math.abs(b.y - this.control.targetGoalY) < 32 * M;
   }
 
   // ————— joueur humain —————
@@ -560,7 +599,7 @@ export class Match {
     const how = this.dead?.kind === 'penalty' ? 'sur penalty' : this.dead?.kind === 'freekick' ? 'sur coup franc direct' : this.loose > 0 ? 'en suivant bien' : '';
     const sp = lerp(TUNING.shotMin, TUNING.shotMax, power) * (0.9 + 0.15 * p.stat('lon'));
     // la plupart des frappes sont proches du point visé, quelques-unes s'en écartent nettement
-    const err = (0.05 + 0.16 * (1 - p.stat('fin'))) * (Math.random() + Math.random() - 1) * errScale * (0.6 + 0.6 * power);
+    const err = (0.045 + 0.21 * (1 - p.stat('fin'))) * (Math.random() + Math.random() - 1) * errScale * (0.6 + 0.6 * power);
     const [sx, sy] = rotate([dx, dy], err);
     // de près, on ne lève pas autant : la hauteur au passage de la ligne reste sous la barre, à la maladresse près
     const time = Math.abs((p.team.targetGoalY - this.ball.y) / (sy * sp || 1));
@@ -579,6 +618,7 @@ export class Match {
     this.trailOn = true;
     this.shotBy = p;
     this.shotHow = how;
+    this.sinceShot = 0;
     this.masked = how === 'sur coup franc direct';
   }
 
@@ -628,7 +668,7 @@ export class Match {
     if (Math.random() < TRIP * (1.4 - 0.8 * q.stat('tck'))) {
       p.setState('down');
       this.loseBall(p);
-      this.foul(q, p);
+      this.foul(q, p, BOOK_TRIP);
     }
     return true;
   }
@@ -738,7 +778,7 @@ export class Match {
           q.vy = p.vy * 0.4;
           if (b.dribbler === q) this.loseBall(q);
           if (q === this.human) this.charging = false;
-          if (!p.slideWon && this.foul(p, q)) return;
+          if (!p.slideWon && this.foul(p, q, BOOK_SLIDE)) return;
         }
       }
     }
@@ -756,7 +796,7 @@ export class Match {
         if (b.dribbler) this.loseBall(b.dribbler);
         // un tir appuyé est parfois repoussé plutôt que capté, moins souvent par un gardien sûr
         const stretched = k.state === 'dive';
-        if (b.speed > 480 && Math.random() < (stretched ? 0.98 : 0.7) - 0.35 * k.stat('han')) {
+        if (b.speed > 480 && Math.random() < (stretched ? 1.1 : 0.82) - 0.5 * k.stat('han')) {
           const off = b.x - PITCH_W / 2;
           if (stretched && Math.random() < 0.5) {
             // du bout des gants, il détourne le ballon à côté de son but
@@ -807,7 +847,8 @@ export class Match {
     for (const p of this.all) {
       if (p.state !== 'run' || p.touchCooldown > 0) continue;
       const d = dist(p.x, p.y, b.x, b.y);
-      const reach = 13 + 5 * p.stat('fir');
+      // un bon défenseur coupe les passes adverses de plus loin
+      const reach = b.lastTouch && b.lastTouch.team !== p.team ? 11.5 + 9 * p.stat('tck') : 13 + 5 * p.stat('fir');
       if (d < reach && d < bd) {
         bd = d;
         best = p;
@@ -849,7 +890,7 @@ export class Match {
       // il se jette une fois : presque sûr s'il est sur la trajectoire, plus rare s'il doit tendre la jambe
       q.triedOn = this.touchId;
       const off = Math.abs((q.x - b.x) * b.vy - (q.y - b.y) * b.vx) / b.speed;
-      if (Math.random() > (off < 9 ? 0.85 : 0.35 + 0.25 * q.stat('tck'))) continue;
+      if (Math.random() > (off < 9 ? 0.85 : 0.22 + 0.5 * q.stat('tck'))) continue;
       const side = Math.random() < 0.5 ? -1 : 1;
       const turn = side * (Math.random() < 0.65 ? 0.3 + 0.6 * Math.random() : 1.8 + Math.random());
       const [vx, vy] = rotate([b.vx, b.vy], turn);
@@ -940,7 +981,7 @@ export class Match {
   }
 
   /** Faute de p sur q. Rend vrai si le jeu s'arrête : coup franc, ou penalty dans la surface. */
-  private foul(p: Player, q: Player) {
+  private foul(p: Player, q: Player, book: number) {
     const b = this.ball;
     const inBox = Math.abs(q.y - p.team.ownGoalY) < PEN_D && Math.abs(q.x - PITCH_W / 2) < PEN_W / 2;
     const c = b.dribbler ?? b.holder;
@@ -950,7 +991,42 @@ export class Match {
     }
     if (inBox) this.startRestart('penalty', q.team, PITCH_W / 2, p.team.ownGoalY + p.team.forward * SPOT_D);
     else this.startRestart('freekick', q.team, clamp(q.x, 20, PITCH_W - 20), clamp(q.y, BOX_D, PITCH_H - BOX_D));
+    this.punish(p, q, book, inBox);
     return true;
+  }
+
+  /** Carton éventuel : jaune selon le geste, rouge pour qui prive l'adversaire d'une occasion nette hors de la surface. */
+  private punish(p: Player, q: Player, book: number, inBox: boolean) {
+    const gy = p.team.ownGoalY;
+    const last = dist(q.x, q.y, PITCH_W / 2, gy) < 38 * M && !p.team.players.some((o) => o !== p && o.role !== 'GK' && Math.abs(o.y - gy) < Math.abs(q.y - gy) + M);
+    const straight = last && !inBox && Math.random() < 0.4;
+    if (!straight && !last && Math.random() > book) return;
+    p.yellow++;
+    p.cardRed = straight || p.yellow > 1;
+    p.cardT = 2.6;
+    const name = p.info.name;
+    if (!p.cardRed) return this.say(`Carton jaune : ${name}`, 1.8);
+    this.say(straight ? `Carton rouge : ${name}` : `Deuxième jaune : ${name}`, 2.6);
+    // une équipe ne descend pas sous huit joueurs
+    if (p.team.players.length > 8) this.leaving = p;
+  }
+
+  /** L'expulsé quitte le terrain ; un milieu ou un attaquant prend sa place s'il était défenseur. */
+  private sendOff(p: Player) {
+    const t = p.team;
+    t.players = t.players.filter((q) => q !== p);
+    this.all = this.all.filter((q) => q !== p);
+    t.reds++;
+    this.sentOff.push({ team: t, name: p.info.name, minute: this.minute });
+    t.chaser = t.cover = t.raider = null;
+    for (const q of this.all) if (q.mark === p) q.mark = null;
+    if (t.star === p) t.star = null;
+    if (p.role === 'DEF') {
+      const spare = t.players.filter((q) => q.role === 'MID' || (q.role === 'FWD' && !q.base.tip));
+      const fill = spare.sort((a, b) => b.stat('tck') - a.stat('tck'))[0];
+      if (fill) [fill.role, fill.base] = [p.role, p.base];
+    }
+    if (this.human === p) this.human = t.players.find((q) => q.role !== 'GK' && q !== this.restart?.taker) ?? this.human;
   }
 
   /** Jeu de tête dans les surfaces : l'attaquant place sa tête, le défenseur dégage. */
@@ -965,7 +1041,6 @@ export class Match {
       if (d > 22) continue;
       const inBox = (goalY: number) => Math.abs(p.y - goalY) < PEN_D && Math.abs(p.x - PITCH_W / 2) < PEN_W / 2;
       const attacks = inBox(p.team.targetGoalY);
-      if (!attacks && !inBox(p.team.ownGoalY)) continue;
       // au duel : placement, taille, puissance, et un peu de réussite
       // l'attaquant lancé saute mieux qu'un défenseur qui recule
       const s = -d / 22 + (p.info.h - 180) / 20 + 0.6 * p.stat('str') + Math.random() * 1.3 + (attacks ? AERIAL : 0);
@@ -976,6 +1051,8 @@ export class Match {
     }
     if (!who) return false;
     const own = Math.abs(who.y - who.team.ownGoalY);
+    const wide = Math.abs(who.x - PITCH_W / 2) > PEN_W / 2;
+    if (wide || (own > PEN_D && Math.abs(who.y - who.team.targetGoalY) > PEN_D)) return this.midfieldHeader(who);
     if (Math.abs(who.y - who.team.targetGoalY) < PEN_D) {
       if (!this.flickOn(who)) this.header(who);
     } else if (own < 10 * M && Math.abs(who.x - PITCH_W / 2) < 9 * M && Math.random() < 0.35 * OWN_GOAL * clamp(b.speed / 330, 0.4, 1.5)) {
@@ -988,6 +1065,25 @@ export class Match {
       const [nx, ny] = norm(side * 0.7 + (Math.random() - 0.5), who.team.forward * (behind ? -1.2 : 1));
       this.kick(who, nx * 330, ny * 330, 150);
     }
+    return true;
+  }
+
+  /** Ballon long disputé loin des buts : le vainqueur du duel remise de la tête vers un partenaire. Seul, il laisse tomber le ballon. */
+  private midfieldHeader(p: Player) {
+    const b = this.ball;
+    if (p === this.human || !p.team.opponent.players.some((q) => q.state === 'run' && dist(q.x, q.y, b.x, b.y) < 30)) return false;
+    let mate: Player | null = null;
+    let best = -Infinity;
+    for (const q of p.team.players) {
+      const d = dist(q.x, q.y, p.x, p.y) / M;
+      if (q === p || q.role === 'GK' || d < 4 || d > 18) continue;
+      const s = ((q.y - p.y) * p.team.forward) / (12 * M) - d / 14 + rand(0, 0.8);
+      if (s > best) [best, mate] = [s, q];
+    }
+    const to = mate ? this.towards(mate.x + rand(-2.5, 2.5) * M, mate.y + rand(-2.5, 2.5) * M, 250) : ([rand(-90, 90), p.team.forward * 230] as [number, number]);
+    this.kick(p, to[0], to[1], 60);
+    if (this.state !== 'play') return true;
+    this.secondBall();
     return true;
   }
 
@@ -1014,11 +1110,13 @@ export class Match {
     const side = Math.sign(cx - t.opponent.keeper.x) || 1;
     // dans la mêlée, il ajuste moins bien
     const crowd = p.team.opponent.players.filter((q) => q.role !== 'GK' && dist(q.x, q.y, p.x, p.y) < 1.8 * M).length;
-    const spread = (1.15 - 0.6 * p.stat('fin')) * HEAD_SPREAD * (1 + 0.25 * Math.min(crowd, 3));
+    const spread = (1.15 - 0.6 * p.stat('fin')) * HEAD_SPREAD * (1 + 0.2 * Math.min(crowd, 3)) * clamp((dist(p.x, p.y, cx, t.targetGoalY) / (9 * M)) ** 1.5, 0.7, 3.5);
     const tx = cx + side * (GOAL_W / 2 - 18) + (Math.random() - 0.5) * 2 * spread;
     const [nx, ny] = norm(tx - this.ball.x, t.targetGoalY - this.ball.y);
     p.face(nx, ny);
-    this.kick(p, nx * 470, ny * 470, Math.random() * (70 + 25 * Math.min(crowd, 3)) - 20);
+    // de loin, une tête manque de puissance
+    const sp = lerp(470, 330, clamp((dist(p.x, p.y, cx, t.targetGoalY) / M - 9) / 8, 0, 1));
+    this.kick(p, nx * sp, ny * sp, Math.random() * (70 + 25 * Math.min(crowd, 3)) - 20);
     this.shotOff(p, how);
   }
 
@@ -1075,11 +1173,11 @@ export class Match {
     const owner = b.dribbler!;
     for (const q of owner.team.opponent.players) {
       if (q.state !== 'run' || q.touchCooldown > 0 || q.stealT > 0) continue;
-      if (dist(q.x, q.y, b.x, b.y) > 12 + 4 * q.stat('tck') && dist(q.x, q.y, owner.x, owner.y) > 13) continue;
+      if (dist(q.x, q.y, b.x, b.y) > 11 + 7 * q.stat('tck') && dist(q.x, q.y, owner.x, owner.y) > 13) continue;
       q.stealT = 0.45;
       // tacle et force du défenseur contre dribble, agilité et force du porteur
       const odds =
-        (0.32 + 0.4 * (q.stat('tck') - owner.stat('dri')) + 0.18 * (q.stat('str') - owner.stat('str')) - 0.12 * owner.stat('agi') + 0.1) *
+        (0.42 + 0.6 * (q.stat('tck') - owner.stat('dri')) + 0.22 * (q.stat('str') - owner.stat('str')) - 0.12 * owner.stat('agi')) *
         TUNING.standTackle;
       // le joueur humain qui protège le ballon (immobile ou en charge) est un peu plus dur à déposséder
       const shield = owner === this.human ? 0.85 : 1;
@@ -1087,7 +1185,7 @@ export class Match {
         owner.touchCooldown = 0.55;
         if (owner === this.human) this.charging = false;
         // près de sa ligne de but, le défenseur pousse souvent le ballon en corner
-        if (Math.abs(q.y - q.team.ownGoalY) < 14 * M && Math.abs(b.x - PITCH_W / 2) > GOAL_W && Math.random() < 0.4) {
+        if (Math.abs(q.y - q.team.ownGoalY) < 14 * M && Math.abs(b.x - PITCH_W / 2) > GOAL_W && Math.random() < 0.55) {
           const [cx, cy] = this.towards(b.x + Math.sign(b.x - PITCH_W / 2) * 4 * M, q.team.ownGoalY, 340);
           this.kick(q, cx, cy, 30);
         } else this.takeBall(q);
@@ -1264,6 +1362,10 @@ export class Match {
       t.x = sx;
       t.y = sy;
     }
+    if (this.leaving && this.stateT > 1.8) {
+      this.sendOff(this.leaving);
+      this.leaving = null;
+    }
     const [nx, ny] = norm(sx - t.x, sy - t.y);
     const sp = Math.min(t.topSpeed * 1.2, d * 6);
     t.steer(nx * sp, ny * sp, dt);
@@ -1273,7 +1375,7 @@ export class Match {
     for (const p of this.all) p.update(dt);
     this.separate();
 
-    if (this.stateT > wait && d < 8 && ((!slow && r.kind !== 'corner') || this.stateT > 6 || setPieceReady(this, r))) {
+    if (this.stateT > (this.leaving ? 2.4 : wait) && d < 8 && ((!slow && r.kind !== 'corner') || this.stateT > 6 || setPieceReady(this, r))) {
       t.vx = t.vy = 0;
       t.face(r.ix, r.iy);
       this.restart = null;
