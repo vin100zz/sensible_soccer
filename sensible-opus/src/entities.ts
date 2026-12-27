@@ -9,6 +9,8 @@ export type PlayerState = 'run' | 'slide' | 'down' | 'dive' | 'plunge' | 'hold' 
 
 /** les écarts de niveau sont creusés autour d'un joueur moyen (0,65), pour qu'un grand joueur se remarque */
 const CONTRAST = 1.35;
+/** fatigue en plus pour chaque joueur de moins que l'adversaire */
+const SHORT_TIRED = 0.35;
 
 export class Team {
   /** joueurs sur le terrain : le gardien d'abord, sans les expulsés */
@@ -44,6 +46,11 @@ export class Team {
   had = false;
   /** joueurs expulsés */
   reds = 0;
+  /** remplaçants encore sur le banc, et changements déjà faits */
+  bench: PlayerInfo[] = [];
+  subs = 0;
+  /** attaque sur l'aile : les appels aux deux poteaux sont partis pour ce débordement */
+  boxRuns = false;
   opponent!: Team;
 
   /** tenues prêtes à dessiner : joueurs de champ et gardien */
@@ -75,6 +82,11 @@ export class Team {
   /** couleur du club dans l'interface (tableau d'affichage, mini-carte) */
   get color() {
     return this.kit.colors[0];
+  }
+
+  /** joueurs de moins que l'adversaire, négatif quand on est en supériorité */
+  get missing() {
+    return this.opponent.players.length - this.players.length;
   }
 
   get ownGoalY() {
@@ -123,6 +135,8 @@ export class Player {
   spotY = 0;
   offT = 0;
   runT = 0;
+  /** course vers un poteau sur un centre à venir (> 0) */
+  boxRun = 0;
   /** marge gardée sur la ligne de hors-jeu, en mètres (négative : il se laisse prendre) */
   runLead = 1;
   /** profondeur à ne pas dépasser, telle qu'il l'a vue au dernier coup d'œil */
@@ -147,6 +161,8 @@ export class Player {
   yellow = 0;
   cardT = 0;
   cardRed = false;
+  /** il vient d'entrer en jeu : temps restant pour le signaler à l'écran */
+  freshT = 0;
   /** destination lissée du replacement, pour courir en courbe plutôt que par à-coups */
   goX = NaN;
   goY = NaN;
@@ -187,7 +203,7 @@ export class Player {
   /** Dépense d'énergie : elle croît vite avec l'allure, et un joueur endurant tient mieux. */
   tire(dt: number) {
     const effort = this.speed / TUNING.playerSpeed;
-    this.energy = Math.max(0, this.energy - (dt / TUNING.matchSeconds) * effort * effort * (2 - 1.4 * this.stat('sta')));
+    this.energy = Math.max(0, this.energy - (dt / TUNING.matchSeconds) * effort * effort * (2 - 1.4 * this.stat('sta')) * (1 + SHORT_TIRED * Math.max(0, this.team.missing)));
   }
 
   get accel() {
@@ -239,6 +255,7 @@ export class Player {
     this.beatT -= dt;
     this.trickT += dt;
     this.cardT -= dt;
+    this.freshT -= dt;
     const damp = (k: number) => {
       const f = Math.exp(-k * dt);
       this.vx *= f;

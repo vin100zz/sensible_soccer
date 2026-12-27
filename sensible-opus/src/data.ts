@@ -51,6 +51,8 @@ export interface Club {
   home: Kit;
   away: Kit | null;
   players: PlayerInfo[];
+  /** remplaçants, six au plus ; quelques petites sélections n'en ont pas */
+  bench: PlayerInfo[];
   logo: boolean;
   /** coefficient UEFA (somme des cinq dernières saisons), 0 pour une sélection */
   coef?: number;

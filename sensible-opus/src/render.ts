@@ -34,6 +34,8 @@ const KICK_TIME = 0.42;
 /** durée d'un passement de jambe */
 const TRICK_TIME = 0.4;
 const RED_CARD = '#E5372B';
+/** flèche d'un remplaçant qui entre en jeu */
+const ENTRY = '#4BD37B';
 
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -375,6 +377,7 @@ export class Renderer {
     const paint = p.role === 'GK' ? p.team.keeperPaint : p.team.paint;
     drawFigure(this.ctx, this.pose(p, m), paint, p.variant, p.info.num, this.sizeOf(p));
     if (p.cardT > 0) this.drawCard(p);
+    else if (p.freshT > 0) this.drawEntry(p);
   }
 
   /** Carton brandi au-dessus du joueur fautif. */
@@ -390,6 +393,31 @@ export class Renderer {
     ctx.fill();
     ctx.fillStyle = p.cardRed ? RED_CARD : ACCENT;
     this.roundRect(-6, -9, 12, 18, 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** Flèche verte au-dessus d'un remplaçant qui vient d'entrer. */
+  private drawEntry(p: Player) {
+    const ctx = this.ctx;
+    const pop = Math.min(1, (2.6 - p.freshT) * 6);
+    ctx.save();
+    ctx.translate(p.x, p.y - 58 - 6 * pop);
+    ctx.scale(pop, pop);
+    ctx.beginPath();
+    ctx.moveTo(0, -11);
+    ctx.lineTo(10, 1);
+    ctx.lineTo(4, 1);
+    ctx.lineTo(4, 11);
+    ctx.lineTo(-4, 11);
+    ctx.lineTo(-4, 1);
+    ctx.lineTo(-10, 1);
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.fillStyle = ENTRY;
     ctx.fill();
     ctx.restore();
   }

@@ -4,8 +4,8 @@ Usage : python tools/build_teams.py <dossier_fmastra> <dossier_public>
 
 Produit dans <dossier_public> :
 - teams.json : groupes d'équipes (championnats, autres clubs européens, sélections par
-  confédération), équipes (noms, tenues domicile et extérieur, onze de départ en 4-4-2 avec
-  les caractéristiques utiles au jeu, notes de 1 à 20) et participants des compétitions
+  confédération), équipes (noms, tenues domicile et extérieur, onze de départ en 4-4-2 et six
+  remplaçants avec les caractéristiques utiles au jeu, notes de 1 à 20) et participants des compétitions
   (Ligue des champions, Coupe du monde, Euro) ;
 - logos.webp : les écussons, rangés en grille dans l'ordre des équipes.
 
@@ -78,6 +78,10 @@ SLOTS = [
     ("ST", {"AttackerCentral": 1, "AttackingMidfielderCentral": 0.8, "AttackingMidfielderLeft": 0.75, "AttackingMidfielderRight": 0.75}),
     ("ST", {"AttackerCentral": 1, "AttackingMidfielderCentral": 0.8, "AttackingMidfielderLeft": 0.75, "AttackingMidfielderRight": 0.75}),
 ]
+
+# remplaçants : un latéral, un central, deux milieux axiaux, un ailier et un attaquant ; pour un poste de côté, celui
+# des deux qui convient le mieux
+BENCH = [("DL", "DR"), ("DC",), ("MC",), ("MC",), ("ML", "MR"), ("ST",)]
 
 # caractéristiques gardées : clé courte -> colonne du CSV
 ATTRS = {
@@ -179,6 +183,27 @@ def pick_eleven(squad):
     return [squad[i] if i is not None else None for i in slots]
 
 
+def pick_bench(squad, used):
+    """Remplaçants : le meilleur joueur restant pour chaque poste du banc, avec ce poste."""
+    cols_of = dict(SLOTS)
+    taken = set(used)
+    bench = []
+    for slots in BENCH:
+        best = None
+        for p in squad:
+            if p["UID"] in taken:
+                continue
+            for s in slots:
+                fit = max(num(p[f"Position_{c}"], 1) / 20 * w for c, w in cols_of[s].items())
+                score = num(p["CurrentAbility"], 1) * fit ** 3
+                if fit > 0.5 and (best is None or score > best[0]):
+                    best = (score, s, p)
+        if best:
+            taken.add(best[2]["UID"])
+            bench.append((best[1], best[2]))
+    return bench
+
+
 def player(p, slot):
     name = p["CommonName"].strip() or p["LastName"].strip() or p["Name"].split(",")[0].strip()
     out = {
@@ -194,20 +219,20 @@ def player(p, slot):
     return out
 
 
-def lineup(eleven):
-    """Joueurs de l'onze dans l'ordre des postes, numéros de maillot uniques."""
+def lineup(eleven, bench):
+    """Onze dans l'ordre des postes puis remplaçants, numéros de maillot uniques."""
     used_numbers = set()
     players = []
-    for slot, p in zip((s for s, _ in SLOTS), eleven):
+    for slot, p in [*zip((s for s, _ in SLOTS), eleven), *bench]:
         pl = player(p, slot)
         if pl["num"] <= 0 or pl["num"] in used_numbers:
             pl["num"] = next(n for n in range(2, 99) if n not in used_numbers)
         used_numbers.add(pl["num"])
         players.append(pl)
-    return players
+    return {"players": players[:len(SLOTS)], "bench": players[len(SLOTS):]}
 
 
-def club_team(r, eleven, overrides):
+def club_team(r, eleven, bench, overrides):
     ov = overrides.get(r["UID"], {})
     short = ov.get("name") or r["ShortName"] or r["Name"]
     home = kit(r, "Home")
@@ -223,7 +248,7 @@ def club_team(r, eleven, overrides):
         "rep": num(r["Reputation"], 0),
         "home": home or {"pattern": 1, "colors": ["#8A9193"] * 3, "shorts": "#8A9193", "socks": "#8A9193"},
         "away": kit(r, "Away"),
-        "players": lineup(eleven),
+        **lineup(eleven, bench),
         "logo_path": f"web/clubs/TCM1_{r['UID']}.png",
     }
 
@@ -329,6 +354,8 @@ def national_teams(src, squads_by_nation, logo_files):
                     conflicts += 1
         if not conflicts:
             break
+    # le banc se compose ensuite, sans joueur déjà pris et chacun pour sa première nationalité
+    busy = {p["UID"] for r in rows for p in picks[r["code"]] if p is not None}
     out = []
     for rank, r in enumerate(rows, 1):
         eleven = picks[r["code"]]
@@ -345,7 +372,7 @@ def national_teams(src, squads_by_nation, logo_files):
             "rep": round(fifa[r["code"]]),
             "home": kit(r, "Home") or {"pattern": 1, "colors": ["#8A9193"] * 3, "shorts": "#8A9193", "socks": "#8A9193"},
             "away": kit(r, "Away"),
-            "players": lineup(eleven),
+            **lineup(eleven, pick_bench([p for p in pools[r["code"]] if primary[p["UID"]] == r["code"]][:80], busy)),
             "nation": r["code"],
             "fed": fed,
             "fifaRank": rank,
@@ -368,6 +395,10 @@ def main():
         squad = sorted(by_club.get(uid, []), key=lambda p: -num(p["CurrentAbility"], 0))
         return pick_eleven(squad[:30])
 
+    def bench_of(uid, eleven):
+        squad = sorted(by_club.get(uid, []), key=lambda p: -num(p["CurrentAbility"], 0))
+        return pick_bench(squad[:40], {p["UID"] for p in eleven})
+
     leagues = []
     league_rows = []
     teams = []
@@ -380,7 +411,7 @@ def main():
             if any(p is None for p in eleven):
                 print(f"effectif incomplet, ignoré : {r['Name']}")
                 continue
-            teams.append(club_team(r, eleven, overrides))
+            teams.append(club_team(r, eleven, bench_of(r["UID"], eleven), overrides))
             ids.append(len(teams) - 1)
         leagues.append({"name": div[1], "country": div[2], "kind": "league", "teams": ids})
         league_rows.append((div, ids))
@@ -408,7 +439,7 @@ def main():
         eleven = eleven_of(r["UID"])
         if any(p is None for p in eleven):
             continue
-        teams.append(club_team(clubs_by_uid[r["UID"]], eleven, overrides))
+        teams.append(club_team(clubs_by_uid[r["UID"]], eleven, bench_of(r["UID"], eleven), overrides))
         foreign.setdefault(r["Pays"], []).append(r["UID"])
         foreign_ids.append(len(teams) - 1)
 
