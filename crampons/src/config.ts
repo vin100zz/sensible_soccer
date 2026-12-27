@@ -24,8 +24,8 @@ export const Z_PROJ = 0.8;
 // Les images de l'atlas sont au double de la taille d'affichage.
 export const SPRITE_SCALE = 0.52;
 
-export const ACCENT = '#FFC93C';
-export const INK = '#1B2340';
+export const ACCENT = '#FFD23F';
+export const INK = '#06261C';
 
 // Réglages modifiables en direct depuis le panneau (Échap).
 export const TUNING = {

@@ -318,7 +318,7 @@ export class PenaltyScene {
     const m = this.m;
     if (o === 'goal') {
       this.kicker.setState('celebrate');
-      m.say('BUT !', 1.8);
+      m.say('But !', 1.8);
     } else {
       m.say(o === 'save' ? 'Arrêt !' : 'À côté !', 1.8);
       if (o === 'save' && this.keeper.state === 'run') this.keeper.setState('celebrate');

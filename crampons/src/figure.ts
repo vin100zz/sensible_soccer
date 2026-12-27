@@ -597,7 +597,7 @@ function drawTorso(ctx: CanvasRenderingContext2D, sk: Skeleton, p: FigurePose, p
   const upright = p.state === 'run' || p.state === 'hold' || p.state === 'celebrate';
   if (upright && p.fy < -0.3 && Math.abs(p.fx) < 0.82) {
     const x = -p.fx * chest * 0.3;
-    ctx.font = `900 ${TORSO * (num > 9 ? 0.5 : 0.62)}px Nunito, system-ui, sans-serif`;
+    ctx.font = `800 ${TORSO * (num > 9 ? 0.5 : 0.62)}px "Bricolage Grotesque", "Segoe UI", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';

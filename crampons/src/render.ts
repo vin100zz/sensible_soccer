@@ -19,10 +19,10 @@ import {
   TUNING,
   Z_PROJ,
 } from './config';
-import { drawLogo, GameData } from './data';
+import type { GameData } from './data';
 import { drawFigure, drawFigureShadow, DIVE_REACH, FigurePose } from './figure';
 import type { Player, Team } from './entities';
-import { hexToRgb, luminance } from './kits';
+import { Hud } from './hud';
 import type { Match } from './match';
 import { clamp, dist, lerp } from './math';
 
@@ -34,8 +34,6 @@ const KICK_TIME = 0.42;
 /** durée d'un passement de jambe */
 const TRICK_TIME = 0.4;
 const RED_CARD = '#E5372B';
-const DISPLAY = '"Lilita One", "Nunito", sans-serif';
-const UI = 'Nunito, system-ui, sans-serif';
 
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -47,14 +45,16 @@ export class Renderer {
   private cssH = 0;
   private dpr = 1;
   private net: CanvasPattern;
+  private hud: Hud;
 
   constructor(
     private canvas: HTMLCanvasElement,
     private atlas: Atlas,
-    private data: GameData,
+    data: GameData,
   ) {
     this.ctx = canvas.getContext('2d')!;
     this.net = this.makeNetPattern();
+    this.hud = new Hud(this.ctx, data);
     this.resize();
     addEventListener('resize', () => this.resize());
   }
@@ -115,7 +115,7 @@ export class Renderer {
     const ctx = this.ctx;
     if (!m) {
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      ctx.fillStyle = '#1B2340';
+      ctx.fillStyle = '#06382A';
       ctx.fillRect(0, 0, this.cssW, this.cssH);
       return;
     }
@@ -156,7 +156,7 @@ export class Renderer {
     this.drawAim(m);
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.drawHud(m);
+    this.hud.draw(m, this.cssW, this.cssH);
   }
 
   private shadow(x: number, y: number, rx: number, ry: number, a: number) {
@@ -428,10 +428,10 @@ export class Renderer {
     const x = p.x - 20;
     const y = p.y - 62;
     ctx.fillStyle = INK;
-    this.roundRect(x - 2, y - 2, 44, 10, 5);
+    this.roundRect(x - 2, y - 2, 44, 10, 2);
     ctx.fill();
     ctx.fillStyle = ACCENT;
-    this.roundRect(x, y, Math.max(6, 40 * m.chargePower), 6, 3);
+    this.roundRect(x, y, Math.max(3, 40 * m.chargePower), 6, 1);
     ctx.fill();
   }
 
@@ -463,266 +463,9 @@ export class Renderer {
     ctx.stroke();
   }
 
-  // ————— interface —————
-
   private roundRect(x: number, y: number, w: number, h: number, r: number) {
     const ctx = this.ctx;
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, r);
-  }
-
-  private text(s: string, x: number, y: number, font: string, color: string, align: CanvasTextAlign = 'left', stroke = 0) {
-    const ctx = this.ctx;
-    ctx.font = font;
-    ctx.textAlign = align;
-    ctx.textBaseline = 'middle';
-    if (stroke) {
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = stroke;
-      ctx.strokeStyle = INK;
-      ctx.strokeText(s, x, y);
-    }
-    ctx.fillStyle = color;
-    ctx.fillText(s, x, y);
-  }
-
-  private drawHud(m: Match) {
-    const ctx = this.ctx;
-    const A = m.teamA;
-    const B = m.teamB;
-
-    // tableau d'affichage : écusson, code et couleurs des clubs
-    const x = 16;
-    const y = 16;
-    const h = 40;
-    ctx.font = `22px ${DISPLAY}`;
-    const codeW = (t: Team) => Math.max(64, ctx.measureText(t.short).width + 50);
-    const cells: [string, string, string, number, Team | null][] = [
-      [A.short, A.color, this.ink(A.color), codeW(A), A],
-      [`${A.score} – ${B.score}`, '#fff', INK, 74, null],
-      [B.short, B.color, this.ink(B.color), codeW(B), B],
-      [`${m.minute}'`, INK, '#fff', 56, null],
-    ];
-    const total = cells.reduce((s, c) => s + c[3], 0);
-    ctx.fillStyle = '#0E1428';
-    this.roundRect(x - 3, y - 3, total + 6, h + 6, 12);
-    ctx.fill();
-    ctx.save();
-    this.roundRect(x, y, total, h, 10);
-    ctx.clip();
-    let cx = x;
-    for (const [label, bg, fg, w, team] of cells) {
-      ctx.fillStyle = bg;
-      ctx.fillRect(cx, y, w, h);
-      if (team) {
-        // écusson sur une pastille claire, à gauche du code
-        ctx.fillStyle = 'rgba(255,255,255,0.92)';
-        ctx.beginPath();
-        ctx.arc(cx + 20, y + h / 2, 15, 0, Math.PI * 2);
-        ctx.fill();
-        drawLogo(ctx, this.data, team.club, cx + 7, y + h / 2 - 13, 26);
-        this.text(label, cx + 36 + (w - 36) / 2, y + h / 2 + 1, `22px ${DISPLAY}`, fg, 'center');
-        // un petit carton rouge par joueur expulsé
-        for (let i = 0; i < team.reds; i++) {
-          ctx.fillStyle = '#fff';
-          ctx.fillRect(cx + w - 9 - i * 10, y + h - 13, 8, 11);
-          ctx.fillStyle = RED_CARD;
-          ctx.fillRect(cx + w - 8 - i * 10, y + h - 12, 6, 9);
-        }
-      } else {
-        this.text(label, cx + w / 2, y + h / 2 + 1, `22px ${DISPLAY}`, fg, 'center');
-      }
-      cx += w;
-    }
-    ctx.restore();
-
-    // compétition et tour, sous le tableau d'affichage
-    const phase = m.state === 'pens' ? 'Tirs au but' : m.extraTime && m.state !== 'end' ? 'Prolongation' : '';
-    const label = [m.opts.label, phase].filter(Boolean).join(' · ');
-    if (label) {
-      ctx.font = `800 14px ${UI}`;
-      const lw = ctx.measureText(label).width + 24;
-      ctx.fillStyle = 'rgba(27,35,64,0.82)';
-      this.roundRect(x, y + h + 8, lw, 26, 13);
-      ctx.fill();
-      this.text(label, x + 12, y + h + 21, `800 14px ${UI}`, '#fff');
-    }
-
-    this.drawNameTag(m);
-    this.drawMinimap(m);
-
-    // aide
-    if (m.state !== 'end') {
-      const help = m.penalty
-        ? m.penalty.humanShoots
-          ? '←/→ : viser · ↑ : en lucarne · ↓ : à ras de terre · Espace maintenu puis relâché : frapper (plus fort, moins précis)'
-          : 'Tu es le gardien · ←/→ : te décaler · Espace + ← ou → : plonger, une seule fois, pendant l’élan du tireur'
-        : (m.setPieceHelp ?? 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause');
-      ctx.font = `800 13px ${UI}`;
-      const tw = ctx.measureText(help).width;
-      ctx.fillStyle = 'rgba(27,35,64,0.72)';
-      this.roundRect(16, this.cssH - 40, tw + 24, 26, 13);
-      ctx.fill();
-      this.text(help, 28, this.cssH - 27, `800 13px ${UI}`, '#fff');
-    }
-
-    // messages
-    const cxs = this.cssW / 2;
-    if (m.state === 'goal') {
-      const t = m.stateT;
-      const s = 1 + Math.max(0, 0.4 - t) * 1.5;
-      ctx.save();
-      ctx.translate(cxs, this.cssH * 0.38);
-      ctx.rotate(-0.08);
-      ctx.scale(s, s);
-      this.text('BUT !', 0, 0, `120px ${DISPLAY}`, ACCENT, 'center', 16);
-      ctx.restore();
-      const who = m.scorerName ? `${m.scorerName} (${m.lastScorer!.name})` : `${m.ownGoalBy}, contre son camp`;
-      this.text(who, cxs, this.cssH * 0.38 + 90, `800 22px ${UI}`, '#fff', 'center', 6);
-      if (m.scoredHow) this.text(m.scoredHow, cxs, this.cssH * 0.38 + 122, `800 18px ${UI}`, ACCENT, 'center', 5);
-    } else if (m.messageT > 0 && m.state !== 'end') {
-      this.text(m.message, cxs, this.cssH * 0.22, `44px ${DISPLAY}`, '#fff', 'center', 10);
-    }
-
-    // décompte de la séance en haut à droite, loin du but
-    if (m.state === 'pens') this.drawShootout(m, this.cssW - 196, 46, true);
-    if (m.state === 'end') this.drawEnd(m);
-  }
-
-  private drawMinimap(m: Match) {
-    const ctx = this.ctx;
-    const mw = 78;
-    const mh = 120;
-    const x = this.cssW - mw - 20;
-    const y = this.cssH - mh - 20;
-    ctx.fillStyle = 'rgba(27,35,64,0.8)';
-    this.roundRect(x - 8, y - 8, mw + 16, mh + 16, 10);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(x, y, mw, mh);
-    ctx.beginPath();
-    ctx.moveTo(x, y + mh / 2);
-    ctx.lineTo(x + mw, y + mh / 2);
-    ctx.stroke();
-    const sx = mw / W;
-    const sy = mh / H;
-    for (const p of m.all) {
-      ctx.fillStyle = p === m.human ? ACCENT : p.team.color;
-      ctx.beginPath();
-      ctx.arc(x + p.x * sx, y + p.y * sy, p === m.human ? 3.2 : 2.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(x + clamp(m.ball.x, 0, W) * sx, y + clamp(m.ball.y, 0, H) * sy, 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  private drawEnd(m: Match) {
-    const ctx = this.ctx;
-    const cx = this.cssW / 2;
-    const cy = this.cssH / 2 - (m.pens ? 40 : 0);
-    ctx.fillStyle = 'rgba(27,35,64,0.72)';
-    ctx.fillRect(0, 0, this.cssW, this.cssH);
-    if (m.opts.label) this.text(m.opts.label, cx, cy - 178, `900 18px ${UI}`, '#C9D2EE', 'center', 6);
-    this.text(m.extraTime ? 'Après prolongation' : 'Fin du match', cx, cy - 120, `64px ${DISPLAY}`, ACCENT, 'center', 12);
-    const A = m.teamA;
-    const B = m.teamB;
-    drawLogo(ctx, this.data, A.club, cx - 250, cy - 72, 64);
-    drawLogo(ctx, this.data, B.club, cx + 186, cy - 72, 64);
-    this.text(`${A.score} – ${B.score}`, cx, cy - 40, `56px ${DISPLAY}`, '#fff', 'center', 10);
-    this.text(A.name, cx - 218, cy + 12, `900 20px ${UI}`, '#fff', 'center', 6);
-    this.text(B.name, cx + 218, cy + 12, `900 20px ${UI}`, '#fff', 'center', 6);
-    // buteurs, chaque équipe de son côté
-    for (const [team, x, align] of [
-      [A, cx - 40, 'right'],
-      [B, cx + 40, 'left'],
-    ] as const) {
-      m.goals
-        .filter((g) => g.team === team)
-        .slice(0, 6)
-        .forEach((g, i) => this.text(`${g.name} ${g.minute}'`, x, cy + 48 + i * 22, `800 16px ${UI}`, '#C9D2EE', align));
-      const row = Math.min(6, m.goals.filter((g) => g.team === team).length);
-      m.sentOff
-        .filter((s) => s.team === team)
-        .slice(0, 6 - row)
-        .forEach((s, i) => this.text(`${s.name} ${s.minute}' (exclu)`, x, cy + 48 + (row + i) * 22, `800 16px ${UI}`, '#FF8A7A', align));
-    }
-    let bottom = cy + 200;
-    if (m.pens) bottom = this.drawShootout(m, cx, cy + 200) + 50;
-    if (m.endReady) {
-      const prompt = m.opts.competition ? 'Espace : continuer' : 'Espace : rejouer · Retour arrière : changer d’équipes';
-      this.text(prompt, cx, bottom, `24px ${DISPLAY}`, '#fff', 'center', 8);
-    }
-  }
-
-  /** Séance de tirs au but : pastilles des tirs (verts réussis, rouges manqués) ; rend le bas de la zone dessinée. */
-  private drawShootout(m: Match, cx: number, top: number, live = false) {
-    const p = m.penalty?.res ?? m.pens!;
-    const score = (shots: boolean[]) => shots.filter(Boolean).length;
-    const title = `${live ? '' : 'Tirs au but  '}${score(p.a)} – ${score(p.b)}`;
-    this.text(title, cx, top - 20, `32px ${DISPLAY}`, ACCENT, 'center', 8);
-    const n = Math.max(5, p.a.length, p.b.length);
-    const step = 30;
-    for (const [team, x0, align] of [
-      [0, cx - 40, -1],
-      [1, cx + 40, 1],
-    ] as const) {
-      const shots = team ? p.b : p.a;
-      for (let i = 0; i < n; i++) {
-        const x = x0 + align * (i * step + 12);
-        const y = top + 22;
-        const ctx = this.ctx;
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = live ? INK : '#fff';
-        ctx.fillStyle = i < shots.length ? (shots[i] ? '#45C46A' : '#E5484D') : live ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.12)';
-        ctx.beginPath();
-        ctx.arc(x, y, 10, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-    if (live) return top + 22;
-    // dernier tireur dévoilé
-    // dernier tir de la séance
-    const last = p.a.length + p.b.length - 1;
-    if (last >= 0) {
-      const team = (last % 2) as 0 | 1;
-      const i = Math.floor(last / 2);
-      const name = team ? p.takersB[i] : p.takersA[i];
-      const ok = team ? p.b[i] : p.a[i];
-      if (name !== undefined) {
-        const who = team ? m.teamB.name : m.teamA.name;
-        this.text(`${name} (${who}) : ${ok ? 'marqué' : 'manqué'}`, cx, top + 62, `800 18px ${UI}`, '#fff', 'center', 6);
-      }
-    }
-    return top + 62;
-  }
-
-  /** Texte lisible sur une couleur de club. */
-  private ink(bg: string) {
-    return luminance(hexToRgb(bg)) > 150 ? INK : '#fff';
-  }
-
-  /** Nom et numéro du joueur contrôlé, ou du porteur adverse, en bas au centre. */
-  private drawNameTag(m: Match) {
-    if (m.state !== 'play' && m.state !== 'restart' && m.state !== 'pens') return;
-    const c = m.ball.dribbler ?? m.ball.holder;
-    const p = m.penalty ? m.penalty.kicker : c && c.team !== m.teamA ? c : m.human;
-    const label = `${p.info.num}  ${p.info.name}`;
-    const ctx = this.ctx;
-    ctx.font = `20px ${DISPLAY}`;
-    const w = ctx.measureText(label).width + 36;
-    const x = this.cssW / 2 - w / 2;
-    const y = this.cssH - 86;
-    const bg = p.team.color;
-    ctx.fillStyle = '#0E1428';
-    this.roundRect(x - 3, y - 3, w + 6, 36, 12);
-    ctx.fill();
-    ctx.fillStyle = bg;
-    this.roundRect(x, y, w, 30, 10);
-    ctx.fill();
-    this.text(label, this.cssW / 2, y + 16, `20px ${DISPLAY}`, this.ink(bg), 'center');
   }
 }

@@ -1273,7 +1273,7 @@ export class Match {
     this.charging = false;
     this.aftertouch = null;
     this.setState('goal');
-    this.say('BUT !', 2.6);
+    this.say('But !', 2.6);
     for (const p of scorer.players) if (p.role !== 'GK' && p.state === 'run') p.setState('celebrate');
     // un tir dévié par un défenseur ou le gardien reste au compte du tireur
     const by = this.shotBy?.team === scorer ? this.shotBy : this.ball.lastTouch;

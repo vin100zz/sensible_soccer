@@ -13,7 +13,7 @@ const STEP = 1 / 60;
 
 async function boot() {
   restoreTuning();
-  const fonts = Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('800 16px Nunito')]);
+  const fonts = Promise.all([...['800 40px "Bricolage Grotesque"', '500 16px "Instrument Sans"', '600 16px "Instrument Sans"'].map((f) => document.fonts.load(f))]);
   const [atlas, data] = await Promise.all([
     loadAtlas(),
     loadData(loadImage),

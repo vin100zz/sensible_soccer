@@ -43,10 +43,15 @@ export class TuningPanel {
     const el = this.el;
     el.innerHTML = '';
     const h = document.createElement('h2');
-    h.textContent = 'Pause · réglages';
+    h.textContent = 'Réglages';
     const p = document.createElement('p');
-    p.textContent = 'Modifiez en direct, puis Échap pour reprendre.';
-    el.append(h, p);
+    p.textContent = 'Le jeu est en pause. Chaque changement s’applique tout de suite.';
+    const resume = document.createElement('button');
+    resume.type = 'button';
+    resume.className = 'resume';
+    resume.innerHTML = '<kbd>Échap</kbd> Reprendre';
+    resume.addEventListener('click', () => this.toggle());
+    el.append(h, p, resume);
 
     for (const spec of TUNING_SPEC) {
       const label = document.createElement('label');
@@ -54,15 +59,18 @@ export class TuningPanel {
       name.textContent = spec.label;
       const out = document.createElement('output');
       const input = document.createElement('input');
+      const fill = () => input.style.setProperty('--fill', `${((Number(input.value) - spec.min) / (spec.max - spec.min)) * 100}%`);
       input.type = 'range';
       input.min = String(spec.min);
       input.max = String(spec.max);
       input.step = String(spec.step);
       input.value = String(TUNING[spec.key]);
       out.textContent = String(TUNING[spec.key]);
+      fill();
       input.addEventListener('input', () => {
         TUNING[spec.key] = Number(input.value);
         out.textContent = input.value;
+        fill();
         save();
       });
       label.append(name, out, input);
