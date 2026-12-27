@@ -21,7 +21,11 @@ const SCREEN = 0.65;
 const BYLINE = 0.4;
 /** goût du dribble en un contre un, du lob face à un gardien avancé, et de la passe en retrait */
 const TAKE_ON = 0.68;
-const LOB = 0.09;
+const LOB = 0.08;
+/** goût de la frappe enroulée, pour un tireur technique décalé et peu gêné */
+const CURL = 0.6;
+/** geste difficile : écart par rapport à une frappe ordinaire */
+const CURL_MISS = 2;
 const CUT_BACK = 1.1;
 const TENSE = 1.6;
 /** attrait d'un joueur de deuxième ligne démarqué à portée de tir, pour un attaquant et pour les autres */
@@ -86,6 +90,9 @@ const REFLEX = 0.41;
 const NEAR_REACH = 0.21;
 /** ce que gagne un gardien à plonger sur une frappe lointaine, en plus de sa détente de près */
 const FAR_REACH = 0.36;
+
+/** allure d'un gardien qui recule sous un lob */
+const BACKPEDAL = 0.68;
 
 /** Vitesse initiale d'une passe au sol pour qu'elle arrive encore vivante à la distance d. */
 export function groundPassSpeed(d: number) {
@@ -522,7 +529,7 @@ export function updateTeamAI(m: Match, team: Team, dt: number) {
 
   team.planTimer -= dt;
   // temps de lecture : on ne réagit pas à une passe adverse à l'instant où elle part
-  const reading = m.loose <= 0 && !b.dribbler && b.lastTouch?.team === team.opponent && b.touchAge < TUNING.aiReaction * 2.2;
+  const reading = m.loose <= 0 && !b.dribbler && b.lastTouch?.team === team.opponent && b.touchAge < TUNING.aiReaction * team.level.reaction * 2.2;
   if (team.planTimer <= 0 && !reading) {
     team.planTimer = 0.25;
     planTeam(m, team);
@@ -647,6 +654,7 @@ function cornerPlan(r: Restart) {
   const plan = new Map<Player, [number, number]>();
   const aerial = (p: Player) => (p.info.h - 180) / 12 + p.stat('str');
   const field = (t: Team) => t.players.filter((p) => p.role !== 'GK' && p !== r.taker);
+  if (r.keeperUp) plan.set(r.team.keeper, [-3, 7.5]);
   const outside = (p: Player) => p.role === 'DEF' && Math.abs(p.base.x - 0.5) > 0.3;
   const give = (list: Player[], spots: [number, number][]) => list.slice(0, spots.length).forEach((p, i) => plan.set(p, spots[i]));
 
@@ -694,7 +702,7 @@ function takeCorner(m: Match, r: Restart) {
   const pull = (q: Player) => dist(q.x, q.y, at[0], at[1]) - (q.role === 'DEF' ? 7 * M : 0);
   let mate: Player | null = null;
   for (const q of r.team.players) {
-    if (q === r.taker || q.role === 'GK' || !inCrossArea(r, q)) continue;
+    if (q === r.taker || !q.outfield || !inCrossArea(r, q)) continue;
     if (!mate || pull(q) < pull(mate)) mate = q;
   }
   if (mate) at = [lerp(at[0], mate.x, 0.8), lerp(at[1], mate.y, 0.8)];
@@ -725,7 +733,7 @@ const inCrossArea = (r: Restart, q: Player) => Math.abs(q.y - r.team.targetGoalY
 /** Ballon levé devant le but : partenaire visé et point de chute. lateral oriente le choix, de -1 à 1. */
 export function crossPoint(r: Restart, lateral = 0): { mate: Player | null; at: [number, number] } {
   const gy = r.team.targetGoalY;
-  const mates = r.team.players.filter((q) => q !== r.taker && q.role !== 'GK' && inCrossArea(r, q));
+  const mates = r.team.players.filter((q) => q !== r.taker && q.outfield && inCrossArea(r, q));
   let mate: Player | null = mates[Math.floor(Math.random() * mates.length)] ?? null;
   if (lateral) for (const q of mates) if (mate && (q.x - mate.x) * lateral > 0) mate = q;
   if (mate) return { mate, at: [mate.x, mate.y] };
@@ -733,6 +741,34 @@ export function crossPoint(r: Restart, lateral = 0): { mate: Player | null; at: 
 }
 
 /** Équipe du joueur : le premier défenseur autre que lui assure la couverture. */
+/**
+ * Centre du joueur dans le jeu : une charge courte cherche le premier poteau, une charge longue le second.
+ * Le ballon tombe dans la course du partenaire le mieux placé, ou dans la zone si personne n'y est.
+ */
+export function openCross(m: Match, p: Player, power: number): { mate: Player | null; at: [number, number] } {
+  const t = p.team;
+  const side = Math.sign(p.x - W / 2) || 1;
+  const zx = W / 2 + side * lerp(4, -6.5, power) * M;
+  const zy = t.targetGoalY - t.forward * 8.5 * M;
+  let mate: Player | null = null;
+  let best = 16 * M;
+  let at: [number, number] = [zx, zy];
+  for (const q of t.players) {
+    if (q === p || !q.outfield || q.state !== 'run' || isOffside(m, q)) continue;
+    const [lx, ly] = leadPoint(p.x, p.y, q);
+    if (Math.abs(lx - W / 2) > 15 * M) continue;
+    const d = dist(lx, ly, zx, zy);
+    if (d < best) {
+      best = d;
+      mate = q;
+      // jamais dans les bras du gardien
+      const out = clamp(Math.abs(ly - t.targetGoalY), 6.5 * M, 17 * M);
+      at = [lerp(lx, zx, 0.25), lerp(t.targetGoalY - t.forward * out, zy, 0.25)];
+    }
+  }
+  return { mate, at };
+}
+
 function firstOther(m: Match, team: Team) {
   return team.chaser !== m.human ? team.chaser : team.cover;
 }
@@ -766,14 +802,14 @@ function press(m: Match, p: Player, dt: number) {
   p.lungeT -= p.lungeT > 0 ? dt * (1 + 3 * idle) : dt * (1 - 0.6 * idle);
   if (p.lungeT < -0.6) {
     // plus près de son but, on attend moins ; un bon tacleur se lance plus souvent
-    p.lungeT = (rand(0.5, 1.2) * (depth < 0.3 ? 0.5 : 1) * (1 - 0.45 * t.hunt) * (1.3 - 0.5 * p.stat('tck'))) / TUNING.aiPress;
+    p.lungeT = (rand(0.5, 1.2) * (depth < 0.3 ? 0.5 : 1) * (1 - 0.45 * t.hunt) * (1.3 - 0.5 * p.stat('tck'))) / (TUNING.aiPress * t.level.press);
   }
   const lunging = p.lungeT < 0 && d < (5 + 4 * idle) * M;
   if (lunging) {
     moveTo(p, b.x + b.vx * 0.12, b.y + b.vy * 0.12, dt, 1.02 * TUNING.aiSpeed);
     // il se jette plus volontiers au milieu que dans sa surface, où la faute coûte un penalty
     const risk = depth < 0.17 ? 0.4 : 1;
-    if (d < 32 && Math.random() < dt * (0.8 + 0.8 * p.stat('tck')) * risk * (p.yellow ? 0.35 : 1) * TUNING.aiPress) {
+    if (d < 32 && Math.random() < dt * (0.8 + 0.8 * p.stat('tck')) * risk * (p.yellow ? 0.35 : 1) * TUNING.aiPress * t.level.press) {
       p.face(b.x - p.x, b.y - p.y);
       m.startSlide(p);
     }
@@ -1022,9 +1058,14 @@ function carrierAI(m: Match, p: Player, dt: number) {
 
   p.aiTimer -= dt;
   if (p.aiTimer <= 0) {
-    p.aiTimer = TUNING.aiReaction * rand(0.7, 1.3) * (1.25 - 0.5 * p.stat('dec')) * (rush ? 0.7 : 1);
+    p.aiTimer = TUNING.aiReaction * t.level.reaction * rand(0.7, 1.3) * (1.25 - 0.5 * p.stat('dec')) * (rush ? 0.7 : 1);
 
     const v = shotValue(t, p.x, p.y);
+    // gardien resté devant après un corner : le but est vide
+    if (t.opponent.keeper.up && gd < 36 && depthOf(t, t.opponent.keeper.y) < depth && clearPath(t, p)) {
+      m.shoot(p, ...norm(gx - b.x, gy - b.y), 0.7);
+      return;
+    }
     // gardien avancé : le lob, plus tentant pour un joueur technique
     const k = t.opponent.keeper;
     if (gd > 10 && gd < 32 && Math.abs(k.y - gy) > 3.6 * M && Math.abs(p.x - gx) < 13 * M && Math.random() < LOB * p.stat('tec') && m.lob(p)) return;
@@ -1042,6 +1083,12 @@ function carrierAI(m: Match, p: Player, dt: number) {
     const reach = 22 + 9 * p.stat('lon');
     const bar = gd > reach ? 1 : Math.max(0.035, SHOT_BAR - 0.05 * t.urge - 0.05 * itch - 0.12 * p.stat('lon') - (gd < 13 ? 0.08 * pressure : 0) - (p.ownT > 2 ? 0.05 : 0) - (near > 2.2 * M ? 0.04 : 0) - (p.cutIn && gd < 23 ? 0.04 : 0)) + FAR_SHOT * clamp((gd - 18) / 7, 0, 1);
     if (v > bar + wait) {
+      // décalé et libre de son geste, un joueur technique enroule vers le poteau opposé
+      const off = Math.abs(p.x - gx) / M;
+      if (gd > 13 && gd < 27 && off > 4 && off < 14 && pressure < 0.45 && Math.random() < CURL * clamp((p.stat('tec') - 0.35) / 0.45, 0, 1)) {
+        m.curl(p, CURL_MISS + 0.8 * pressure);
+        return;
+      }
       // plutôt du côté que le gardien laisse ouvert
       const open = Math.sign(gx - t.opponent.keeper.x) || 1;
       const side = Math.random() < 0.5 + 0.35 * p.stat('fin') ? open : -open;
@@ -1344,6 +1391,11 @@ function keeperAI(m: Match, p: Player, dt: number) {
   const b = m.ball;
   const gy = t.ownGoalY;
 
+  if (p.up) {
+    keeperUpAI(m, p, dt);
+    return;
+  }
+
   if (b.holder === p) {
     p.holdT += dt;
     p.vx = p.vy = 0;
@@ -1410,8 +1462,10 @@ function keeperAI(m: Match, p: Player, dt: number) {
   // ballon qui file vers le but : il se décale tout de suite sur sa trajectoire, sans attendre pour plonger
   if (coming && !ownPass && b.touchAge > REFLEX - 0.22 * p.stat('ref')) {
     const tall = b.z > 0 || b.vz > 0 ? claimPoint(b, p) : null;
-    if (tall && coming.t > 0.7) moveTo(p, tall.x, tall.y, dt, 1, b);
-    else moveTo(p, clamp(coming.x, W / 2 - GOAL_W / 2, W / 2 + GOAL_W / 2), gy + t.forward * 9, dt, 1, b);
+    // lobé, il recule sans quitter le ballon des yeux : moins vite qu'il ne court
+    const back = m.lobbed ? BACKPEDAL : 1;
+    if (tall && coming.t > 0.7) moveTo(p, tall.x, tall.y, dt, back, b);
+    else moveTo(p, clamp(coming.x, W / 2 - GOAL_W / 2, W / 2 + GOAL_W / 2), gy + t.forward * 9, dt, back, b);
     return;
   }
   const inBox = bd < PEN_D && Math.abs(b.x - W / 2) < PEN_W / 2;
@@ -1447,6 +1501,31 @@ function keeperAI(m: Match, p: Player, dt: number) {
   }
   moveTo(p, tx, ty, dt, 0.95, b);
   if (p.speed < 30) p.face(b.x - p.x, b.y - p.y);
+}
+
+/** Gardien monté sur un corner : il joue le ballon comme un attaquant, puis rentre dès que l'action est finie. */
+function keeperUpAI(m: Match, p: Player, dt: number) {
+  const t = p.team;
+  const b = m.ball;
+  if (p.state !== 'run') return;
+  if (b.dribbler === p) return carrierAI(m, p, dt);
+  const r = m.restart ?? m.dead;
+  const spot = r?.team === t ? setPieceSpot(m, p) : null;
+  if (spot) {
+    // il arrive en sprint, avant que le tireur ne s'impatiente
+    if (dist(p.x, p.y, spot[0], spot[1]) > 4 * M) moveTo(p, spot[0], spot[1], dt, 1.3, b);
+    else jogTo(m, p, spot[0], spot[1], dt, 0.85);
+    return;
+  }
+  if (!r && m.control === t && !b.holder && depthOf(t, b.y) > 0.76) {
+    if (!b.dribbler && (m.passTarget === p || dist(p.x, p.y, b.x, b.y) < 6 * M)) goIntercept(m, p, dt);
+    else moveTo(p, W / 2, t.targetGoalY - t.forward * 9 * M, dt, 0.8, b);
+    return;
+  }
+  const home = t.ownGoalY + t.forward * M;
+  moveTo(p, W / 2, home, dt, 1.1, b);
+  // revenu devant sa surface, il reprend ses gants
+  if (Math.abs(p.y - t.ownGoalY) < PEN_D) p.up = false;
 }
 
 /** Relance du gardien : au plus libre des joueurs proches, sinon un long ballon devant. */

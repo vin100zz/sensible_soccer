@@ -79,7 +79,7 @@ export class PenaltyScene {
     this.kicker = list[(aTurn ? r.a.length : r.b.length) % list.length];
     this.keeper = this.shooter.opponent.keeper;
     this.lineUp();
-    m.human = aTurn ? this.kicker : this.keeper;
+    if (m.human) m.human = aTurn ? this.kicker : this.keeper;
     m.charging = false;
     this.aimX = 0;
     this.aimHigh = false;
@@ -144,7 +144,7 @@ export class PenaltyScene {
     const gk = this.keeper;
 
     // le gardien du joueur se décale sur sa ligne puis plonge
-    if (!this.humanShoots && gk.state === 'run' && this.phase !== 'result' && this.phase !== 'setup') {
+    if (gk.team.human && gk.state === 'run' && this.phase !== 'result' && this.phase !== 'setup') {
       // une flèche tapée en même temps qu'Espace compte aussi
       const dir = Math.sign(inp.dx || inp.navX);
       if (inp.firePressed && dir && !this.dived) {
@@ -241,6 +241,7 @@ export class PenaltyScene {
     const b = m.ball;
     const k = this.kicker;
     const pw = this.power;
+    const gkHuman = this.keeper.team.human;
     const err = (1 - k.stat('fin')) * 0.45 + 0.12;
     const x = this.aimX + (Math.random() - 0.5) * err * (0.4 + pw);
     const tx = W / 2 + x * (GOAL_W / 2 - 10);
@@ -256,7 +257,7 @@ export class PenaltyScene {
     m.trailOn = true;
     k.vx *= 0.3;
     k.vy *= 0.3;
-    if (this.humanShoots) this.cpuKeeperGuess(x, pw);
+    if (!gkHuman) this.cpuKeeperGuess(x, pw);
     this.setPhase('flight');
   }
 

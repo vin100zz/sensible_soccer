@@ -1,4 +1,4 @@
-import { BALL_R, BAR_Z, GOAL_DEPTH, GOAL_W, PITCH_H, PITCH_W, POST_R, TUNING } from './config';
+import { BALL_R, BAR_Z, GOAL_DEPTH, GOAL_W, LEVELS, NORMAL, difficulty, PITCH_H, PITCH_W, POST_R, TUNING } from './config';
 import type { Club, Kit, PlayerInfo } from './data';
 import { FigurePaint, makeFigurePaint, STRIDE } from './figure';
 import { clamp } from './math';
@@ -69,6 +69,11 @@ export class Team {
     this.tactics = clubTactics(club);
     this.paint = makeFigurePaint(kit);
     this.keeperPaint = makeFigurePaint(kit, keeperColor);
+  }
+
+  /** réglages de difficulté : seul l'adversaire du joueur s'écarte de la normale */
+  get level() {
+    return LEVELS[this.opponent.human ? difficulty.rank : NORMAL];
   }
 
   get name() {
@@ -161,6 +166,8 @@ export class Player {
   yellow = 0;
   cardT = 0;
   cardRed = false;
+  /** gardien monté dans la surface adverse pour un dernier corner : il joue comme les autres jusqu'à son retour */
+  up = false;
   /** il vient d'entrer en jeu : temps restant pour le signaler à l'écran */
   freshT = 0;
   /** destination lissée du replacement, pour courir en courbe plutôt que par à-coups */
@@ -180,6 +187,11 @@ export class Player {
     readonly info: PlayerInfo,
   ) {}
 
+  /** il joue le ballon au pied et de la tête, comme un joueur de champ */
+  get outfield() {
+    return this.role !== 'GK' || this.up;
+  }
+
   get speed() {
     return Math.hypot(this.vx, this.vy);
   }
@@ -192,7 +204,7 @@ export class Player {
 
   /** vitesse de pointe : de 88 % (pointe à 1) à 114 % (pointe à 20) du réglage, moins la fatigue */
   get topSpeed() {
-    return TUNING.playerSpeed * (0.88 + 0.26 * this.stat('pac')) * this.freshness * (this.beatT > 0 ? 0.4 : this.burstT > 0 ? 1.12 : 1);
+    return TUNING.playerSpeed * this.team.level.speed * (0.88 + 0.26 * this.stat('pac')) * this.freshness * (this.beatT > 0 ? 0.4 : this.burstT > 0 ? 1.12 : 1);
   }
 
   /** la fatigue se sent quand il reste moins de 65 % d'énergie : jusqu'à 22 % de vitesse en moins */

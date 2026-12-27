@@ -22,9 +22,12 @@ const ui = (px: number, weight = 500) => `${weight} ${px}px "Instrument Sans", "
 /** Une touche et son action ; sans touche, une simple consigne. */
 type Hint = [key: string, action: string];
 
-const PLAY_HELP = 'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Après le tir, flèches : effet · Échap : pause';
+const PLAY_HELP =
+  'Flèches/ZQSD : courir · Espace : passe (court), tir (long), tacle · Long sur l’aile : centre · Tir dosé, gardien sorti : lob · Après le tir, flèches : effet · Échap : pause';
 const SHOOT_HELP = '←/→ : viser · ↑ : en lucarne · ↓ : à ras de terre · Espace maintenu puis relâché : frapper (plus fort, moins précis)';
 const KEEPER_HELP = 'Tu es le gardien · ←/→ : te décaler · Espace + ← ou → : plonger, une seule fois, pendant l’élan du tireur';
+
+const WATCH_HELP = 'Retour arrière : quitter le match · Échap : pause et réglages';
 
 /** « touche : action · touche : action » */
 function parseHints(s: string): Hint[] {
@@ -209,13 +212,13 @@ export class Hud {
       ctx.stroke();
     };
     for (const p of m.all) if (p !== m.human) dot(p.x, p.y, 2.6, p.team.color, this.ink(p.team.color));
-    dot(m.human.x, m.human.y, 3.6, ACCENT, INK);
+    if (m.human) dot(m.human.x, m.human.y, 3.6, ACCENT, INK);
     dot(m.ball.x, m.ball.y, 2, '#fff', INK);
   }
 
   /** Aide des touches en bas à gauche, sur plusieurs lignes si la fenêtre est étroite ; rend le haut du cadre. */
   private drawHelp(m: Match) {
-    const hints = parseHints(m.penalty ? (m.penalty.humanShoots ? SHOOT_HELP : KEEPER_HELP) : (m.setPieceHelp ?? PLAY_HELP));
+    const hints = parseHints(!m.human ? WATCH_HELP : m.penalty ? (m.penalty.humanShoots ? SHOOT_HELP : KEEPER_HELP) : (m.setPieceHelp ?? PLAY_HELP));
     const px = 13;
     const gap = 18;
     // la place de la petite carte, à droite, reste libre
@@ -240,12 +243,15 @@ export class Hud {
   private drawNameTag(m: Match, bottom: number) {
     if (m.state !== 'play' && m.state !== 'restart' && m.state !== 'pens') return;
     const c = m.ball.dribbler ?? m.ball.holder;
-    const p = m.penalty ? m.penalty.kicker : c && c.team !== m.teamA ? c : m.human;
+    const p = m.penalty ? m.penalty.kicker : c && (!m.human || c.team !== m.teamA) ? c : (m.human ?? m.restart?.taker ?? m.ball.lastTouch);
+    if (!p) return;
     const num = String(p.info.num);
     const font = title(20);
     const nw = Math.max(40, this.measure(num, font) + 20);
     const w = nw + this.measure(p.info.name, font) + 28;
-    const h = 36;
+    // énergie du joueur contrôlé, sous son nom
+    const tired = !m.penalty && (p === m.human || !m.human);
+    const h = tired ? 42 : 36;
     const x = this.w / 2 - w / 2;
     const y = bottom - h - 12;
     const ctx = this.ctx;
@@ -258,9 +264,16 @@ export class Hud {
     // numéro sur la couleur du maillot
     ctx.fillStyle = p.team.color;
     ctx.fillRect(x, y, nw, h);
+    if (tired) {
+      ctx.fillStyle = LINE;
+      ctx.fillRect(x, y + h - 6, w, 6);
+      ctx.fillStyle = p.energy > 0.65 ? GREEN : p.energy > 0.35 ? ACCENT : RED;
+      ctx.fillRect(x, y + h - 6, w * p.energy, 6);
+    }
     ctx.restore();
-    this.text(num, x + nw / 2, y + h / 2 + 1, font, this.ink(p.team.color), 'center');
-    this.text(p.info.name, x + nw + 14, y + h / 2 + 1, font, CHALK);
+    const mid = y + (tired ? h - 6 : h) / 2 + 1;
+    this.text(num, x + nw / 2, mid, font, this.ink(p.team.color), 'center');
+    this.text(p.info.name, x + nw + 14, mid, font, CHALK);
   }
 
   /** Arbitrage et remises en jeu : petit panneau en haut au centre, avec le carton s'il y en a un ; sous le tireur pendant les tirs au but. */

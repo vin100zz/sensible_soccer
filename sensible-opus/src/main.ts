@@ -25,7 +25,7 @@ async function boot() {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const input = new Input();
   const renderer = new Renderer(canvas, atlas, data);
-  const panel = new TuningPanel(document.getElementById('tuning')!);
+  const panel = new TuningPanel(document.getElementById('tuning')!, () => menu.refreshTitle());
   let match: Match | null = null;
   /** compétition en cours : celle du match joué, ou celle de l'écran de compétition */
   let comp: CompetitionState | null = loadCompetition(data);
@@ -58,8 +58,8 @@ async function boot() {
   });
 
   const menu = new Menu(document.getElementById('menu')!, data, {
-    friendly: (a, b) => {
-      match = new Match(input, a, b);
+    friendly: (a, b, spectator) => {
+      match = new Match(input, a, b, { spectator });
       canvas.focus();
     },
     competition: (st) => {
@@ -108,6 +108,12 @@ async function boot() {
       return;
     }
     if (!match) return;
+    // un match qu'on regarde se quitte à tout moment
+    if (match.opts.spectator && input.backPressed) {
+      match = null;
+      menu.show();
+      return;
+    }
     if (match.opts.competition) {
       if (match.endReady && input.firePressed) {
         recordMatch(match);

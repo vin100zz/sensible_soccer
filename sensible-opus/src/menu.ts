@@ -9,16 +9,23 @@ import {
   eligibleGroups,
   participants,
 } from './competition';
+import { difficulty, LEVELS } from './config';
 import type { Input } from './input';
 import { jerseyCanvas } from './jersey';
 import { pickAwayKit } from './kits';
+import { setDifficulty } from './tuning';
 import css from './menu.css?inline';
 
 const STORAGE_KEY = 'sensible-opus.clubs';
 const PICK_KEY = 'sensible-opus.pick.';
 const POS_LABEL: Record<string, string> = { GK: 'G', DL: 'DG', DC: 'DC', DR: 'DD', ML: 'MG', MC: 'MC', MR: 'MD', ST: 'BU' };
 
-export type Mode = 'friendly' | CompKind;
+/** match amical, ou match entre deux équipes de l'ordinateur */
+type Duel = 'friendly' | 'watch';
+export type Mode = Duel | CompKind;
+
+const isDuel = (m: Mode): m is Duel => m === 'friendly' || m === 'watch';
+const DUEL_NAMES: Record<Duel, string> = { friendly: 'Match amical', watch: 'IA contre IA' };
 
 /** Formats affichés à côté du choix de l'équipe. */
 const FORMATS: Record<CompKind, string[]> = {
@@ -53,6 +60,8 @@ interface TitleItem {
   label: string;
   sub?: string;
   run: () => void;
+  /** réglage : ←/→ change sa valeur */
+  turn?: (d: number) => void;
 }
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
@@ -118,7 +127,7 @@ export class Menu {
     private el: HTMLElement,
     private data: GameData,
     private handlers: {
-      friendly: (a: Club, b: Club) => void;
+      friendly: (a: Club, b: Club, spectator: boolean) => void;
       competition: (st: CompetitionState) => void;
       resume: () => void;
       saved: () => CompetitionState | null;
@@ -166,15 +175,26 @@ export class Menu {
       });
     }
     const modes: [Mode, string][] = [
-      ['friendly', 'Match amical'],
+      ['friendly', DUEL_NAMES.friendly],
       ['league', 'Championnat'],
       ['cl', 'Ligue des champions'],
       ['world', 'Coupe du monde'],
       ['euro', 'Euro'],
+      ['watch', DUEL_NAMES.watch],
     ];
     for (const [mode, label] of modes) this.titleItems.push({ label, run: () => this.openSelect(mode) });
+    const turn = (d: number) => {
+      setDifficulty(difficulty.rank + d);
+      this.refreshTitle();
+    };
+    this.titleItems.push({ label: `Difficulté : ${LEVELS[difficulty.rank].name.toLowerCase()}`, run: () => turn(1), turn });
     this.titleFocus = Math.min(this.titleFocus, this.titleItems.length - 1);
     this.buildTitle();
+  }
+
+  /** La difficulté a changé, ici ou dans les réglages. */
+  refreshTitle() {
+    if (this.open && this.screen === 'title') this.showTitle();
   }
 
   private buildTitle() {
@@ -219,9 +239,9 @@ export class Menu {
     this.mode = mode;
     this.screen = 'select';
     this.active = 0;
-    this.groups = mode === 'friendly' ? this.data.leagues.map((_, i) => i) : eligibleGroups(this.data, mode);
+    this.groups = isDuel(mode) ? this.data.leagues.map((_, i) => i) : eligibleGroups(this.data, mode);
     const picks = this.restore();
-    const count = mode === 'friendly' ? 2 : 1;
+    const count = isDuel(mode) ? 2 : 1;
     this.sides = picks.slice(0, count).map((c) => ({ ...this.place(c), el: h('section', 'side') }));
     this.build();
     this.render();
@@ -238,7 +258,7 @@ export class Menu {
     const byId = (id: string | undefined) => this.data.clubs.find((x) => x.id === id);
     try {
       const friendly = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as string[];
-      if (this.mode === 'friendly') {
+      if (isDuel(this.mode)) {
         const def = this.data.leagues[0].teams;
         return [byId(friendly[0]) ?? this.data.clubs[def[0]], byId(friendly[1]) ?? this.data.clubs[def[1]]];
       }
@@ -261,7 +281,7 @@ export class Menu {
   }
 
   private start() {
-    if (this.mode === 'friendly') {
+    if (isDuel(this.mode)) {
       const a = this.club(0);
       const b = this.club(1);
       try {
@@ -271,7 +291,7 @@ export class Menu {
       }
       this.hide();
       this.active = 0;
-      this.handlers.friendly(a, b);
+      this.handlers.friendly(a, b, this.mode === 'watch');
       return;
     }
     const club = this.club(0);
@@ -311,10 +331,11 @@ export class Menu {
         this.titleFocus = (this.titleFocus + inp.navY + n) % n;
         this.renderTitleFocus();
       }
+      if (inp.navX) this.titleItems[this.titleFocus].turn?.(inp.navX);
       if (inp.firePressed) this.titleItems[this.titleFocus].run();
       return;
     }
-    const onPanel = this.mode !== 'friendly' && this.active === 1;
+    const onPanel = !isDuel(this.mode) && this.active === 1;
     if (onPanel) {
       if (inp.navX && this.mode === 'league') {
         this.single = !this.single;
@@ -349,10 +370,10 @@ export class Menu {
     const head = h('header', 'menu-head');
     const back = arrowButton('Retour à l’écran titre', -1, () => this.showTitle());
     back.classList.add('back');
-    head.append(back, h('h1', '', this.mode === 'friendly' ? 'Match amical' : COMP_NAMES[this.mode]));
-    const main = h('div', this.mode === 'friendly' ? 'select-main' : 'select-main comp');
+    head.append(back, h('h1', '', isDuel(this.mode) ? DUEL_NAMES[this.mode] : COMP_NAMES[this.mode]));
+    const main = h('div', isDuel(this.mode) ? 'select-main' : 'select-main comp');
     this.stage.replaceChildren();
-    this.stage.className = this.mode === 'friendly' ? 'stage duel' : 'stage';
+    this.stage.className = isDuel(this.mode) ? 'stage duel' : 'stage';
     this.sides.forEach((s, i) => {
       s.el.addEventListener('click', () => {
         if (this.active !== i) {
@@ -364,7 +385,7 @@ export class Menu {
       if (i === 0) main.append(this.stage);
     });
     this.panel = null;
-    if (this.mode !== 'friendly') {
+    if (!isDuel(this.mode)) {
       const panel = h('section', 'comp-panel');
       panel.addEventListener('click', () => {
         if (this.active !== 1) {
@@ -379,8 +400,8 @@ export class Menu {
     const nations = this.mode === 'world' || this.mode === 'euro';
     const keys = h('div', 'keys');
     keys.append(
-      keyHint('← →', nations ? 'Sélection' : this.mode === 'friendly' ? 'Équipe' : 'Club'),
-      keyHint('↑ ↓', nations ? 'Confédération' : this.mode === 'friendly' ? 'Championnat ou sélections' : 'Championnat'),
+      keyHint('← →', nations ? 'Sélection' : isDuel(this.mode) ? 'Équipe' : 'Club'),
+      keyHint('↑ ↓', nations ? 'Confédération' : isDuel(this.mode) ? 'Championnat ou sélections' : 'Championnat'),
       keyHint('Espace', 'Valider'),
       keyHint('Retour arrière', 'Revenir'),
     );
@@ -398,7 +419,7 @@ export class Menu {
     this.sides.forEach((s, i) => this.renderCard(s, i));
     this.renderStage();
     if (this.panel) this.renderPanel(this.panel);
-    this.kickoffBtn.textContent = this.mode === 'friendly' ? 'Coup d’envoi' : 'Commencer';
+    this.kickoffBtn.textContent = isDuel(this.mode) ? 'Coup d’envoi' : 'Commencer';
     this.kickoffBtn.classList.toggle('ready', this.active === 1);
   }
 
@@ -464,7 +485,8 @@ export class Menu {
     el.innerHTML = '';
     el.classList.toggle('active', this.active === i);
     if (this.active === i && this.open) el.scrollIntoView({ block: 'nearest' });
-    el.setAttribute('aria-label', `${i === 0 ? 'Votre équipe' : 'Adversaire'} : ${club.name}`);
+    const who = this.mode === 'watch' ? (i === 0 ? 'Domicile' : 'Extérieur') : i === 0 ? 'Ton équipe' : 'Ordinateur';
+    el.setAttribute('aria-label', `${who} : ${club.name}`);
 
     const leagueRow = h('div', 'league-row');
     const groupLabel = league.kind === 'league' ? `${league.name}, ${league.country}` : league.kind === 'clubs' ? 'Autres clubs européens' : `Sélections, ${league.name}`;
@@ -500,7 +522,7 @@ export class Menu {
       li.append(h('span', 'num', String(p.num)), h('span', 'pname', p.name), h('span', 'pos', POS_LABEL[p.pos] ?? p.pos));
       lineup.append(li);
     }
-    el.append(h('span', 'who', i === 0 ? 'Ton équipe' : 'Ordinateur'), leagueRow, nameRow, nav, stats, lineup);
+    el.append(h('span', 'who', who), leagueRow, nameRow, nav, stats, lineup);
   }
 
   /** Maillots au centre : seul celui qui change est redessiné, avec un petit rebond. */
@@ -519,7 +541,7 @@ export class Menu {
   /** Maillot porté par l'équipe : la tenue extérieure si les couleurs se confondent. */
   private shirt(i: number) {
     const club = this.club(i);
-    const kit = this.mode === 'friendly' ? this.kitFor(i) : club.home;
+    const kit = isDuel(this.mode) ? this.kitFor(i) : club.home;
     const src = jerseyCanvas(this.data, club, kit);
     // copie : les deux camps peuvent montrer le même maillot
     const c = document.createElement('canvas');

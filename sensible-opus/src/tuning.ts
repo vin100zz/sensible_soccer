@@ -1,11 +1,25 @@
-import { TUNING, TUNING_DEFAULTS, TUNING_SPEC, TuningKey } from './config';
+import { difficulty, LEVELS, NORMAL, TUNING, TUNING_DEFAULTS, TUNING_SPEC, TuningKey } from './config';
 
 // à changer quand l'échelle du jeu change : d'anciens réglages n'auraient plus de sens
 const STORAGE_KEY = 'sensible-opus.tuning.2';
 
+const LEVEL_KEY = 'sensible-opus.level';
+
+/** Change la difficulté, tout de suite et pour les prochains matchs. */
+export function setDifficulty(rank: number) {
+  difficulty.rank = (rank + LEVELS.length) % LEVELS.length;
+  try {
+    localStorage.setItem(LEVEL_KEY, String(difficulty.rank));
+  } catch {
+    // pas grave : on repartira du niveau normal
+  }
+}
+
 /** Réglages sauvegardés dans le navigateur, s'il y en a. */
 export function restoreTuning() {
   try {
+    const rank = Number(localStorage.getItem(LEVEL_KEY) ?? NORMAL);
+    if (LEVELS[rank]) difficulty.rank = rank;
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<Record<TuningKey, number>>;
     for (const { key } of TUNING_SPEC) {
       if (typeof saved[key] === 'number') TUNING[key] = saved[key]!;
@@ -27,7 +41,11 @@ function save() {
 export class TuningPanel {
   open = false;
 
-  constructor(private el: HTMLElement) {
+  /** changed : la difficulté vient d'être choisie ici */
+  constructor(
+    private el: HTMLElement,
+    private changed: () => void,
+  ) {
     this.build();
     addEventListener('keydown', (e) => {
       if (e.code === 'Escape') this.toggle();
@@ -36,6 +54,8 @@ export class TuningPanel {
 
   toggle() {
     this.open = !this.open;
+    // la difficulté a pu changer sur l'écran titre
+    if (this.open) this.build();
     this.el.hidden = !this.open;
   }
 
@@ -51,7 +71,26 @@ export class TuningPanel {
     resume.className = 'resume';
     resume.innerHTML = '<kbd>Échap</kbd> Reprendre';
     resume.addEventListener('click', () => this.toggle());
-    el.append(h, p, resume);
+    const levels = document.createElement('div');
+    levels.className = 'levels';
+    levels.setAttribute('role', 'radiogroup');
+    levels.setAttribute('aria-label', 'Difficulté');
+    LEVELS.forEach((l, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = l.name;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(i === difficulty.rank));
+      b.addEventListener('click', () => {
+        setDifficulty(i);
+        [...levels.children].forEach((c, k) => c.setAttribute('aria-checked', String(k === i)));
+        this.changed();
+      });
+      levels.append(b);
+    });
+    const title = document.createElement('h3');
+    title.textContent = 'Difficulté';
+    el.append(h, p, resume, title, levels);
 
     for (const spec of TUNING_SPEC) {
       const label = document.createElement('label');

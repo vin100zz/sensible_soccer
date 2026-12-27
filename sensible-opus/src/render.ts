@@ -137,7 +137,7 @@ export class Renderer {
     const s = clamp(1 - b.z / 160, 0.45, 1);
     const [bx, by] = this.ballAt(m);
     this.shadow(bx, by, BALL_R * s, 2.6 * s, 0.32 * s);
-    if (m.state === 'play' || m.state === 'restart' || m.state === 'pens') this.drawMarker(m.human);
+    if (m.human && (m.state === 'play' || m.state === 'restart' || m.state === 'pens')) this.drawMarker(m.human);
     const mate = m.aimedMate;
     if (mate) this.drawPassMark(mate);
     this.drawTrail(m);
@@ -453,6 +453,7 @@ export class Renderer {
   private drawPower(m: Match) {
     const ctx = this.ctx;
     const p = m.human;
+    if (!p) return;
     const x = p.x - 20;
     const y = p.y - 62;
     ctx.fillStyle = INK;

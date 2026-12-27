@@ -1,4 +1,4 @@
-import { aiTakeRestart, bestPassTarget, crossPoint, freeKickRange, goIntercept, groundPassSpeed, humanPassPoint, isOffside, kickoffSpot, leadPoint, LOFT_D, offsideLineY, setPieceReady, startOneTwo, updateTeamAI } from './ai';
+import { openCross, aiTakeRestart, bestPassTarget, crossPoint, freeKickRange, goIntercept, groundPassSpeed, humanPassPoint, isOffside, kickoffSpot, leadPoint, LOFT_D, offsideLineY, setPieceReady, startOneTwo, updateTeamAI } from './ai';
 import { BALL_R, BAR_Z, BOX_D, BOX_W, GOAL_W, M, PEN_D, PEN_W, PITCH_H, PITCH_W, SPOT_D, TUNING } from './config';
 import { penaltyOrder, type Shootout } from './competition';
 import type { Club, PlayerInfo } from './data';
@@ -20,7 +20,12 @@ export interface MatchOptions {
   knockout?: boolean;
   /** l'équipe du joueur se déplace : l'adversaire garde sa tenue domicile */
   humanAway?: boolean;
+  /** les deux équipes sont jouées par l'ordinateur : on regarde */
+  spectator?: boolean;
 }
+
+/** Fait de jeu, pour les statistiques des matchs simulés. */
+export type MatchEvent = 'shot' | 'goal' | 'pass' | 'received' | 'foul' | 'card' | 'keeperUp' | RestartKind;
 export type RestartKind = 'kickoff' | 'throw' | 'corner' | 'goalkick' | 'offside' | 'freekick' | 'penalty';
 
 /** risque qu'un défenseur débordé accroche le porteur qui vient de l'éliminer */
@@ -38,9 +43,17 @@ const AERIAL = 0.2;
 const HEAD_SPREAD = 62;
 /** temps additionnel maximal pour laisser finir une action, en secondes */
 const ADDED = 9;
+/** au clavier : charge sous laquelle un tir peut devenir un lob, et distance de la ligne de but d'où l'on peut centrer */
+const LOB_POWER = 0.65;
+const CROSS_D = 32 * M;
 /** risque de carton jaune : tacle glissé en retard, joueur accroché */
 const BOOK_SLIDE = 0.36;
 const BOOK_TRIP = 0.18;
+
+/** temps restant, en part de la durée du match, sous lequel un gardien mené d'un but monte sur corner */
+const LAST_CHANCE = 0.06;
+/** distance du but adverse, en mètres, d'où on le voit arriver */
+const KEEPER_FROM = 48;
 
 /** remplacements : nombre permis, et moment à partir duquel on y pense */
 const MAX_SUBS = 3;
@@ -75,6 +88,8 @@ export interface Restart {
   wall?: Player[];
   /** corner : place de chacun, en mètres depuis l'axe (vers le côté du ballon) et la ligne de but */
   plan?: Map<Player, [number, number]>;
+  /** corner de la dernière chance : le gardien de l'équipe qui tire monte */
+  keeperUp?: boolean;
   /** corner de l'ordinateur : premier poteau, second poteau, point de penalty ou à deux */
   variant?: 'near' | 'far' | 'spot' | 'short';
 }
@@ -105,7 +120,10 @@ export class Match {
   teamA: Team;
   teamB: Team;
   all: Player[] = [];
-  human: Player;
+  /** joueur contrôlé au clavier, null quand on regarde un match entre ordinateurs */
+  human: Player | null = null;
+  /** observateur facultatif des faits de jeu */
+  onEvent: ((kind: MatchEvent, team: Team, detail: string) => void) | null = null;
   message = '';
   messageT = 0;
   charging = false;
@@ -175,7 +193,7 @@ export class Match {
     const kitB = opts.humanAway ? clubB.home : pickAwayKit(kitA, clubB);
     const gkA = pickKeeperColor([kitA.colors[0], kitB.colors[0], kitA.shorts]);
     const gkB = pickKeeperColor([kitA.colors[0], kitB.colors[0], kitB.shorts, gkA]);
-    this.teamA = new Team('A', clubA, kitA, gkA, true, true);
+    this.teamA = new Team('A', clubA, kitA, gkA, true, !opts.spectator);
     this.teamB = new Team('B', clubB, kitB, gkB, false, false);
     this.teamA.opponent = this.teamB;
     this.teamB.opponent = this.teamA;
@@ -188,7 +206,6 @@ export class Match {
       });
     }
     this.squads = [this.teamA, this.teamB].map((team) => ({ team, list: team.players.map((p) => ({ p, role: p.role, base: p.base })) }));
-    this.human = this.teamA.players[9];
     this.startMatch();
   }
 
@@ -255,6 +272,7 @@ export class Match {
       this.chooseStar(team);
     }
     this.all = [...this.teamA.players, ...this.teamB.players];
+    this.human = this.opts.spectator ? null : this.teamA.players[9];
     this.kickoff(Math.random() < 0.5 ? this.teamA : this.teamB);
   }
 
@@ -330,6 +348,7 @@ export class Match {
 
   private updateHuman(dt: number) {
     const p = this.human;
+    if (!p) return;
     const inp = this.input;
     const b = this.ball;
 
@@ -397,12 +416,32 @@ export class Match {
           this.passTo(p, mate, ax, ay, false, humanPassPoint(this, p, mate, [ax, ay]));
         } else {
           const power = clamp((this.chargeT - TUNING.tapTime) / (TUNING.chargeTime - TUNING.tapTime), 0.15, 1);
-          const [sx, sy] = this.aimAssist(p, ax, ay);
-          this.shoot(p, sx, sy, power, 0, 0.35);
-          this.aftertouch = { p, dx: sx, dy: sy, t: 0 };
+          const cross = this.canCross(p, ax, ay) ? openCross(this, p, power) : null;
+          if (cross) this.passTo(p, cross.mate, 0, 0, true, cross.at);
+          else if (!(power < LOB_POWER && this.canLob(p, ax, ay) && this.lob(p))) {
+            const [sx, sy] = this.aimAssist(p, ax, ay);
+            this.shoot(p, sx, sy, power, 0, 0.35);
+            this.aftertouch = { p, dx: sx, dy: sy, t: 0 };
+          }
         }
       }
     }
+  }
+
+  /** Sur l'aile, hors de la largeur de la surface : un appui long centre, sauf flèche vers l'arrière ou vers la touche. */
+  private canCross(p: Player, ax: number, ay: number) {
+    const off = p.x - PITCH_W / 2;
+    const depth = Math.abs(p.y - p.team.targetGoalY);
+    return Math.abs(off) > PEN_W / 2 && depth < CROSS_D && ay * p.team.forward > -0.5 && ax * Math.sign(off) < 0.9;
+  }
+
+  /** Gardien sorti de son but, et flèche vers le cadre : un tir dosé le lobe. */
+  private canLob(p: Player, ax: number, ay: number) {
+    const k = p.team.opponent.keeper;
+    const gy = p.team.targetGoalY;
+    const [nx, ny] = norm(PITCH_W / 2 - p.x, gy - p.y);
+    const d = dist(p.x, p.y, PITCH_W / 2, gy) / M;
+    return d > 9 && d < 34 && Math.abs(k.y - gy) > 6 * M && ax * nx + ay * ny > 0.6;
   }
 
   /**
@@ -474,8 +513,11 @@ export class Match {
   get aimedMate(): Player | null {
     const p = this.human;
     const dead = this.dead?.taker === p;
-    if (this.state !== 'play' || (this.ball.dribbler !== p && !dead) || this.dead?.kind === 'penalty') return null;
+    if (!p || this.state !== 'play' || (this.ball.dribbler !== p && !dead) || this.dead?.kind === 'penalty') return null;
     const inp = this.input;
+    const [ax, ay] = inp.moving ? norm(inp.dx, inp.dy) : [p.fx, p.fy];
+    // appui long : le receveur du centre, ou personne si c'est un tir
+    if (!dead && this.charging && this.chargeT > TUNING.tapTime) return this.canCross(p, ax, ay) ? openCross(this, p, this.chargePower).mate : null;
     return bestPassTarget(this, p, inp.moving ? norm(inp.dx, inp.dy) : [p.fx, p.fy]);
   }
 
@@ -510,7 +552,7 @@ export class Match {
   /** Consigne du coup de pied arrêté en cours pour le joueur, ou null. */
   get setPieceHelp(): string | null {
     const r = this.restart ?? this.dead;
-    if (!r || r.kind === 'kickoff' || r.kind === 'goalkick') return null;
+    if (!r || !this.human || r.kind === 'kickoff' || r.kind === 'goalkick') return null;
     if (!r.team.human) return r.kind === 'penalty' ? 'Penalty contre toi · tiens ← ou → au moment de la frappe : ton gardien plonge de ce côté' : null;
     if (r.kind === 'penalty') return '←/→ : choisir le côté · Espace maintenu puis relâché : frapper';
     if (r.kind === 'corner') return 'Espace maintenu : centrer (←/→ : côté) · Espace bref + flèche : jouer court';
@@ -522,13 +564,18 @@ export class Match {
     return this.charging ? clamp((this.chargeT - TUNING.tapTime) / (TUNING.chargeTime - TUNING.tapTime), 0, 1) : 0;
   }
 
+  /** un lob est en l'air, vers le but */
+  get lobbed() {
+    return !!this.shotBy && this.shotHow === 'd’un lob' && this.ball.z > 0;
+  }
+
   hasBall(p: Player) {
     return this.ball.dribbler === p;
   }
 
   /** Passe le contrôle au coéquipier le mieux placé pour aller chercher le ballon. */
   private updateSwitch() {
-    if (this.dead) return;
+    if (this.dead || !this.human) return;
     // un coéquipier qui a le ballon passe aussitôt sous contrôle
     const c = this.ball.dribbler ?? this.ball.holder;
     if (c && c.team === this.teamA && c.role !== 'GK' && c !== this.human && !this.charging) {
@@ -586,6 +633,7 @@ export class Match {
   /** at : point visé, pour une passe dans l'espace plutôt que dans les pieds ; tense : centre à ras de terre appuyé */
   passTo(p: Player, target: Player | null, dx: number, dy: number, lofted = false, at?: [number, number], tense = false) {
     const b = this.ball;
+    this.onEvent?.('pass', p.team, lofted ? 'levée' : '');
     this.passTarget = target;
     if (target && b.dribbler === p && !at && !lofted) startOneTwo(this, p, target);
     // sur une passe de l'humain, le contrôle passe au receveur
@@ -633,11 +681,12 @@ export class Match {
   }
 
   /** Tir : puissance selon la frappe de loin, précision selon la finition. errScale < 1 pour l'humain. */
-  shoot(p: Player, dx: number, dy: number, power: number, spin = 0, errScale = 1) {
-    const how = this.dead?.kind === 'penalty' ? 'sur penalty' : this.dead?.kind === 'freekick' ? 'sur coup franc direct' : this.loose > 0 ? 'en suivant bien' : '';
+  shoot(p: Player, dx: number, dy: number, power: number, spin = 0, errScale = 1, manner = '') {
+    const how = manner ? manner : this.dead?.kind === 'penalty' ? 'sur penalty' : this.dead?.kind === 'freekick' ? 'sur coup franc direct' : this.loose > 0 ? 'en suivant bien' : '';
     const sp = lerp(TUNING.shotMin, TUNING.shotMax, power) * (0.9 + 0.15 * p.stat('lon'));
     // seul, on s'applique ; bousculé, on dévisse, un peu moins quand on a du sang-froid
     // (le joueur au clavier, qui vise lui-même, est moins pénalisé)
+    errScale *= p.team.level.aim;
     if (!this.dead) errScale *= CALM_SHOT + RUSHED_SHOT * (p === this.human ? 0.4 : 1) * this.heat(p) * (1.4 - 0.6 * p.stat('dec'));
     // la plupart des frappes sont proches du point visé, quelques-unes s'en écartent nettement
     const err = (0.045 + 0.21 * (1 - p.stat('fin'))) * (Math.random() + Math.random() - 1) * errScale * (0.6 + 0.6 * power);
@@ -656,11 +705,28 @@ export class Match {
   /** Le ballon part au but, sauf si le hors-jeu vient d'être sifflé. */
   private shotOff(p: Player, how: string) {
     if (this.state !== 'play') return;
+    this.onEvent?.('shot', p.team, how);
     this.trailOn = true;
     this.shotBy = p;
     this.shotHow = how;
     this.sinceShot = 0;
     this.masked = how === 'sur coup franc direct';
+  }
+
+  /** Frappe enroulée : le ballon part au large du poteau opposé et revient vers le cadre. */
+  curl(p: Player, errScale = 1) {
+    const b = this.ball;
+    const gy = p.team.targetGoalY;
+    const far = Math.sign(PITCH_W / 2 - p.x) || 1;
+    const tx = PITCH_W / 2 + far * (GOAL_W / 2 - 17);
+    const power = rand(0.4, 0.65);
+    // l'effet ramène le ballon de bend pixels pendant son vol
+    const bend = rand(24, 38);
+    const time = dist(b.x, b.y, tx, gy) / (lerp(TUNING.shotMin, TUNING.shotMax, power) * (0.9 + 0.15 * p.stat('lon')));
+    const spin = clamp((2 * bend) / (TUNING.curve * time * time), 0, 0.9);
+    const [nx, ny] = norm(tx + far * bend - b.x, gy - b.y);
+    // effet positif : vers la droite de la trajectoire
+    this.shoot(p, nx, ny, power, spin * far * Math.sign(ny), errScale, 'd’une frappe enroulée');
   }
 
   /** Lob par-dessus un gardien avancé. Rend faux si la trajectoire est impossible d'ici. */
@@ -676,7 +742,7 @@ export class Match {
     if (r < 0.2 || r > 0.8) return false;
     const t = Math.sqrt((68 - h * r) / (0.5 * TUNING.gravity * r * (1 - r)));
     if (t > 1.6) return false;
-    const miss = 1.25 - 0.6 * p.stat('tec');
+    const miss = (1.25 - 0.6 * p.stat('tec')) * p.team.level.aim;
     const [nx, ny] = rotate(norm(tx - b.x, gy - b.y), rand(-0.09, 0.09) * miss);
     const sp = ((d / t) * (1 + 0.06 * t)) * (1 + rand(-0.09, 0.09) * miss);
     p.strike(nx, ny, sp);
@@ -952,7 +1018,7 @@ export class Match {
   private firstTimeShot() {
     const b = this.ball;
     for (const p of this.all) {
-      if (p.role === 'GK' || p.state !== 'run' || p === this.human || p.touchCooldown > 0 || p.triedOn === this.touchId) continue;
+      if (!p.outfield || p.state !== 'run' || p === this.human || p.touchCooldown > 0 || p.triedOn === this.touchId) continue;
       if (dist(p.x, p.y, b.x, b.y) > 17 || (p === b.lastTouch && b.touchAge < 0.4)) continue;
       const gy = p.team.targetGoalY;
       const d = dist(p.x, p.y, PITCH_W / 2, gy) / M;
@@ -992,7 +1058,7 @@ export class Match {
     const by = b.lastTouch;
     if (!by || b.speed < 180) return false;
     for (const p of by.team.players) {
-      if (p === by || p.role === 'GK' || p === this.human || p.state !== 'run' || p.touchCooldown > 0 || p.triedOn === this.touchId) continue;
+      if (p === by || !p.outfield || p === this.human || p.state !== 'run' || p.touchCooldown > 0 || p.triedOn === this.touchId) continue;
       const gy = p.team.targetGoalY;
       const d = dist(p.x, p.y, b.x, b.y);
       if (d < 14 || d > 38 || dist(p.x, p.y, PITCH_W / 2, gy) > 12 * M || Math.abs(p.y - gy) < 2 * M) continue;
@@ -1041,6 +1107,7 @@ export class Match {
 
   /** Faute de p sur q. Rend vrai si le jeu s'arrête : coup franc, ou penalty dans la surface. */
   private foul(p: Player, q: Player, book: number) {
+    this.onEvent?.('foul', p.team, '');
     const b = this.ball;
     const inBox = Math.abs(q.y - p.team.ownGoalY) < PEN_D && Math.abs(q.x - PITCH_W / 2) < PEN_W / 2;
     const c = b.dribbler ?? b.holder;
@@ -1064,6 +1131,7 @@ export class Match {
     p.cardRed = straight || p.yellow > 1;
     p.cardT = 2.6;
     const name = p.info.name;
+    this.onEvent?.('card', p.team, p.cardRed ? 'rouge' : 'jaune');
     if (!p.cardRed) return this.say(`Carton jaune : ${name}`, 1.8);
     this.say(straight ? `Carton rouge : ${name}` : `Deuxième jaune : ${name}`, 2.6);
     // une équipe ne descend pas sous huit joueurs
@@ -1130,7 +1198,7 @@ export class Match {
     let who: Player | null = null;
     let best = -Infinity;
     for (const p of this.all) {
-      if (p.role === 'GK' || p.state !== 'run' || p.touchCooldown > 0 || p === b.lastTouch) continue;
+      if (!p.outfield || p.state !== 'run' || p.touchCooldown > 0 || p === b.lastTouch) continue;
       const d = dist(p.x, p.y, b.x, b.y);
       if (d > 22) continue;
       const inBox = (goalY: number) => Math.abs(p.y - goalY) < PEN_D && Math.abs(p.x - PITCH_W / 2) < PEN_W / 2;
@@ -1223,10 +1291,11 @@ export class Match {
     const b = this.ball;
     this.passTarget = null;
     p.gotFrom = b.lastTouch?.team === p.team && b.lastTouch !== p ? b.lastTouch : null;
+    if (p.gotFrom) this.onEvent?.('received', p.team, '');
     p.ownT = 0;
     p.cutIn = p.role !== 'FWD' && Math.abs(p.base.x - 0.5) > 0.3 && Math.random() < 0.2 + 0.35 * p.stat('dri') + 0.35 * Math.max(p.stat('fin'), p.stat('lon'));
     // un temps d'arrêt pour contrôler et lever la tête, sauf sur un ballon qui traîne
-    p.aiTimer = this.loose > 0 ? 0.08 : TUNING.aiReaction;
+    p.aiTimer = this.loose > 0 ? 0.08 : TUNING.aiReaction * p.team.level.reaction;
     this.loose = 0;
     b.dribbler = p;
     b.z = 0;
@@ -1275,7 +1344,7 @@ export class Match {
         TUNING.standTackle;
       // le joueur humain qui protège le ballon (immobile ou en charge) est un peu plus dur à déposséder
       const shield = owner === this.human ? 0.85 : 1;
-      if (Math.random() < clamp(odds * shield, 0.06, 0.85)) {
+      if (Math.random() < clamp((odds * shield * q.team.level.duel) / owner.team.level.duel, 0.06, 0.85)) {
         owner.touchCooldown = 0.55;
         if (owner === this.human) this.charging = false;
         // près de sa ligne de but, le défenseur pousse souvent le ballon en corner
@@ -1374,6 +1443,7 @@ export class Match {
     this.scorerName = by?.team === scorer ? by.info.name : '';
     this.ownGoalBy = this.scorerName ? '' : (by?.info.name ?? '');
     this.scoredHow = by && by === this.shotBy ? this.shotHow : '';
+    this.onEvent?.('goal', scorer, this.scorerName ? this.scoredHow : 'contre son camp');
     this.goals.push({ team: scorer, name: this.scorerName || `${this.ownGoalBy} (c.s.c.)`, minute: this.minute });
   }
 
@@ -1388,6 +1458,7 @@ export class Match {
         p.vx = p.vy = 0;
         p.setState('run');
         p.face(0, t.forward);
+        p.up = false;
       }
     }
     const said = this.message;
@@ -1443,9 +1514,32 @@ export class Match {
       for (const p of team.players) if (p.role !== 'GK' && p.state !== 'down' && (taker.role === 'GK' || skill(p) > skill(taker))) this.restart.taker = taker = p;
     }
     if (team.human && taker.role !== 'GK') this.human = taker;
+    this.keepersOnRestart(this.restart);
     this.setState('restart');
-    this.say(RESTART_LABEL[kind]);
+    this.onEvent?.(kind, team, '');
+    this.say(this.restart.keeperUp ? `Corner : ${team.keeper.info.name} monte !` : RESTART_LABEL[kind], this.restart.keeperUp ? 2.4 : 1.4);
     if (kind === 'throw' || kind === 'goalkick' || kind === 'offside') this.substitute(taker);
+  }
+
+  /** Dernier corner d'une équipe menée d'un but : son gardien monte. Les autres arrêts de jeu ramènent chacun à sa place. */
+  private keepersOnRestart(r: Restart) {
+    const k = r.team.keeper;
+    const left = TUNING.matchSeconds * (this.extraTime ? 4 / 3 : 1) - this.clock;
+    if (r.kind === 'corner' && r.team.opponent.score - r.team.score === 1 && left < LAST_CHANCE * TUNING.matchSeconds) {
+      r.keeperUp = k.up = true;
+      k.setState('run');
+      // il entre dans l'image en courant : son but est trop loin pour qu'on attende toute la traversée
+      const gy = r.team.targetGoalY;
+      if (Math.abs(k.y - gy) > KEEPER_FROM * M) k.y = gy - r.team.forward * KEEPER_FROM * M;
+      this.onEvent?.('keeperUp', r.team, '');
+      return;
+    }
+    // six mètres ou penalty à subir : le jeu ne reprend pas sans lui
+    const own = r.kind === 'goalkick' ? k : r.kind === 'penalty' ? r.team.opponent.keeper : null;
+    if (!own?.up) return;
+    own.up = false;
+    own.x = PITCH_W / 2;
+    own.y = own.team.ownGoalY + own.team.forward * 8;
   }
 
   private updateRestart(dt: number) {
@@ -1474,7 +1568,7 @@ export class Match {
     for (const p of this.all) p.update(dt);
     this.separate();
 
-    if (this.stateT > (this.leaving ? 2.4 : wait) && d < 8 && ((!slow && r.kind !== 'corner') || this.stateT > 6 || setPieceReady(this, r))) {
+    if (this.stateT > (this.leaving ? 2.4 : wait) && d < 8 && ((!slow && r.kind !== 'corner') || this.stateT > (r.keeperUp ? 9 : 6) || setPieceReady(this, r))) {
       t.vx = t.vy = 0;
       t.face(r.ix, r.iy);
       this.restart = null;

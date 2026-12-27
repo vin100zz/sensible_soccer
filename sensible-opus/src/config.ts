@@ -58,6 +58,20 @@ export const TUNING = {
   matchSeconds: 300,
 };
 
+/**
+ * Niveaux de difficulté : ils ne touchent que l'équipe adverse, « Normale » étant le jeu d'origine.
+ * speed : vitesse de course ; reaction : temps de réaction ; press : pressing ; aim : écart des tirs ; duel : réussite au contact.
+ */
+export const LEVELS = [
+  { name: 'Facile', speed: 0.94, reaction: 1.5, press: 0.6, aim: 1.35, duel: 0.75 },
+  { name: 'Normale', speed: 1, reaction: 1, press: 1, aim: 1, duel: 1 },
+  { name: 'Difficile', speed: 1.05, reaction: 0.7, press: 1.4, aim: 0.8, duel: 1.2 },
+] as const;
+export const NORMAL = 1;
+
+/** Niveau choisi : rang dans LEVELS. */
+export const difficulty = { rank: NORMAL };
+
 export type TuningKey = keyof typeof TUNING;
 
 export const TUNING_DEFAULTS = { ...TUNING };
