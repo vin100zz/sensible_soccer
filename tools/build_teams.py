@@ -1,4 +1,4 @@
-"""Extrait les vrais clubs, sélections et joueurs des données de fmastra pour Crampons.
+"""Extrait les vrais clubs, sélections et joueurs des données de fmastra pour Sensible Opus.
 
 Usage : python tools/build_teams.py <dossier_fmastra> <dossier_public>
 

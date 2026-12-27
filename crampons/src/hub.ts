@@ -12,7 +12,7 @@ import {
   winner,
 } from './competition';
 import type { Input } from './input';
-import { logoCanvas } from './menu';
+import { arrowButton, logoCanvas } from './menu';
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
   const e = document.createElement(tag);
@@ -113,18 +113,31 @@ export class Hub {
     const round = currentRound(st);
 
     const head = h('header', 'hub-head');
-    head.append(logoCanvas(this.data, me, 28, 'hub-logo'), h('h1', '', st.name));
+    head.append(arrowButton('Retour à l’écran titre', -1, () => this.handlers.quit()), h('h1', '', st.name), logoCanvas(this.data, me, 32, 'hub-logo'));
     const chip = st.champion !== undefined ? 'Terminé' : round?.name ?? '';
-    head.append(h('span', 'chip', chip));
+    head.append(h('span', 'hub-round', chip.replace(' · ', ', ')));
 
-    const grid = h('div', st.rounds.some((r) => r.knockout) ? 'hub-grid ko' : 'hub-grid');
+    const grid = h('div', 'hub-grid');
     grid.append(this.nextPanel(st, round), this.tablePanel(st), this.resultsPanel(st));
 
     const foot = h('footer', 'menu-foot');
-    foot.append(h('p', 'menu-help', '←/→ : choisir · Espace : valider · Retour arrière : écran titre (la compétition est gardée)'));
+const keys = h('div', 'keys');
+    for (const [key, what] of [
+      ['← →', 'Choisir'],
+      ['Espace', 'Valider'],
+      ['Retour arrière', 'Écran titre, la compétition est gardée'],
+    ]) {
+      const hint = h('span', 'key-hint');
+      hint.append(h('kbd', '', key), what);
+      keys.append(hint);
+    }
+    foot.append(keys);
     el.append(head, grid, foot);
     this.renderFocus();
-    el.querySelector('.me-row')?.scrollIntoView({ block: 'center' });
+    // seule la colonne du classement défile jusqu'à l'équipe du joueur
+    const tables = el.querySelector<HTMLElement>('.tables');
+    const mine = tables?.querySelector<HTMLElement>('.me-row');
+    if (tables && mine) tables.scrollTop += mine.getBoundingClientRect().top - tables.getBoundingClientRect().top - tables.clientHeight / 2;
   }
 
   // ————— prochain match —————
@@ -138,7 +151,7 @@ export class Hub {
       const mine = st.champion === st.human;
       panel.append(h('h2', '', mine ? 'Champion !' : 'Vainqueur'));
       const big = h('div', 'champion');
-      big.append(logoCanvas(this.data, champ, 64, 'champ-logo'), h('div', 'champ-name', champ.name));
+      big.append(logoCanvas(this.data, champ, 88, 'champ-logo'), h('div', 'champ-name', champ.name));
       panel.append(big);
       if (st.kind === 'league') {
         const pos = standings(st, st.groups[0]).findIndex((s) => s.team === st.human) + 1;
@@ -151,7 +164,7 @@ export class Hub {
       this.actions.push({ label: 'Nouvelle partie', primary: true, run: () => this.handlers.quit() });
     } else if (f && round) {
       panel.append(h('h2', '', 'Prochain match'));
-      panel.append(h('p', 'round-name', round.name));
+      panel.append(h('p', 'round-name', round.name.replace(' · ', ', ')));
       panel.append(this.matchup(st, f));
       const neutral = st.kind === 'world' || st.kind === 'euro' || round.name === 'Finale';
       panel.append(h('p', 'venue', neutral ? 'Terrain neutre' : f.home === st.human ? 'À domicile' : 'À l’extérieur'));
@@ -172,7 +185,7 @@ export class Hub {
     }
     const row = h('div', 'actions');
     this.buttons = this.actions.map((a, i) => {
-      const b = h('button', a.primary ? 'kickoff ready' : 'kickoff', a.label) as HTMLButtonElement;
+      const b = h('button', 'cta', a.label) as HTMLButtonElement;
       b.type = 'button';
       b.addEventListener('click', () => a.run());
       b.addEventListener('pointerenter', () => {
@@ -211,11 +224,8 @@ export class Hub {
     ] as const) {
       const c = this.clubs[t];
       const team = h('div', `mu-team ${side}${t === st.human ? ' me' : ''}`);
-      const bar = h('div', 'mu-bar');
-      bar.style.background = c.home.colors[0];
-      team.append(logoCanvas(this.data, c, 56, 'mu-logo'), h('div', 'mu-name', c.name), bar);
+      team.append(logoCanvas(this.data, c, 84, 'mu-logo'), h('div', 'mu-name', c.name));
       box.append(team);
-      if (side === 'home') box.append(h('div', 'mu-vs', 'VS'));
     }
     return box;
   }
@@ -228,6 +238,11 @@ export class Hub {
     if (st.kind === 'league' || (st.kind === 'cl' && !koStarted)) {
       panel.append(h('h2', '', st.kind === 'league' ? 'Classement' : 'Phase de ligue'));
       panel.append(this.table(st, st.groups[0].teams, st.kind === 'cl'));
+      if (st.kind === 'cl') {
+        const zones = h('p', 'zones');
+        zones.append(h('span', 'zq', 'Huitièmes de finale'), h('span', 'zp', 'Barrages'));
+        panel.append(zones);
+      }
     } else if (!koStarted) {
       panel.append(h('h2', '', 'Groupes'));
       const groups = h('div', 'groups');
@@ -264,7 +279,7 @@ export class Hub {
       else if (compact) tr.classList.add(i < 2 ? 'zone-q' : 'zone-out');
       const c = this.clubs[s.team];
       const name = h('td', 'team');
-      name.append(logoCanvas(this.data, c, 18), h('span', '', c.name));
+      name.append(logoCanvas(this.data, c, 22), h('span', '', c.name));
       const diff = s.gf - s.ga;
       const cells = compact
         ? [String(i + 1), name, String(s.p), (diff > 0 ? '+' : '') + diff, String(s.pts)]
@@ -324,9 +339,9 @@ export class Hub {
   private resultsPanel(st: CompetitionState) {
     const panel = h('section', 'hub-panel results');
     const last = st.rounds[st.current - 1];
-    if (last) panel.append(h('h2', '', 'Résultats'), h('p', 'round-name', last.name), this.fixtureList(st, last.fixtures));
+    if (last) panel.append(h('h2', '', 'Résultats'), h('p', 'round-name', last.name.replace(' · ', ', ')), this.fixtureList(st, last.fixtures));
     const next = st.champion === undefined ? currentRound(st) : null;
-    if (next) panel.append(h('h2', '', 'Au programme'), h('p', 'round-name', next.name), this.fixtureList(st, next.fixtures));
+    if (next) panel.append(h('h2', '', 'Au programme'), h('p', 'round-name', next.name.replace(' · ', ', ')), this.fixtureList(st, next.fixtures));
     return panel;
   }
 

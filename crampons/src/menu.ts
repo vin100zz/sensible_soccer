@@ -10,8 +10,9 @@ import {
   participants,
 } from './competition';
 import type { Input } from './input';
-import { drawFigure, drawFigureShadow, FigurePose, makeFigurePaint } from './figure';
-import { hexToRgb, luminance, pickAwayKit } from './kits';
+import { jerseyCanvas } from './jersey';
+import { pickAwayKit } from './kits';
+import css from './menu.css?inline';
 
 const STORAGE_KEY = 'crampons.clubs';
 const PICK_KEY = 'crampons.pick.';
@@ -25,7 +26,7 @@ const FORMATS: Record<CompKind, string[]> = {
   cl: [
     '36 clubs, quatre chapeaux selon le coefficient UEFA',
     'Phase de ligue : 8 matchs, deux adversaires par chapeau',
-    'Du 1er au 8e : huitièmes · du 9e au 24e : barrages',
+    'Du 1er au 8e : huitièmes ; du 9e au 24e : barrages',
     'Puis élimination directe en un match jusqu’à la finale',
   ],
   world: [
@@ -61,7 +62,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: s
   return e;
 }
 
-function arrowButton(label: string, dir: -1 | 1, onClick: () => void) {
+export function arrowButton(label: string, dir: -1 | 1, onClick: () => void) {
   const b = h('button', 'arrow');
   b.type = 'button';
   b.setAttribute('aria-label', label);
@@ -111,6 +112,7 @@ export class Menu {
   private single = false;
   private kickoffBtn: HTMLButtonElement;
   private panel: HTMLElement | null = null;
+  private stage = h('div', 'stage');
 
   constructor(
     private el: HTMLElement,
@@ -122,7 +124,10 @@ export class Menu {
       saved: () => CompetitionState | null;
     },
   ) {
-    this.kickoffBtn = h('button', 'kickoff') as HTMLButtonElement;
+    const style = document.createElement('style');
+    style.textContent = css;
+    document.head.append(style);
+    this.kickoffBtn = h('button', 'cta') as HTMLButtonElement;
     this.kickoffBtn.type = 'button';
     this.kickoffBtn.addEventListener('click', () => this.start());
     this.showTitle();
@@ -153,7 +158,7 @@ export class Menu {
       const round = currentRound(saved);
       this.titleItems.push({
         label: 'Reprendre',
-        sub: [saved.name, club?.name, round?.short].filter(Boolean).join(' · '),
+        sub: [saved.name, club?.name, round?.short].filter(Boolean).join(', '),
         run: () => {
           this.hide();
           this.handlers.resume();
@@ -176,20 +181,16 @@ export class Menu {
     const el = this.el;
     el.innerHTML = '';
     el.className = 'title-screen';
-    const art = h('div', 'title-art');
-    art.append(this.titleFigures());
-    const head = h('div', 'title-head');
-    head.append(h('div', 'tag', 'FOOT ARCADE · VU DE DESSUS'), h('h1', 'logo-title', 'CRAMPONS'), h('p', 'tagline', 'Un bouton. Des effets. Zéro temps mort.'));
+    const art = h('img', 'title-art');
+    art.src = './title.webp';
+    art.alt = '';
     const nav = h('nav', 'title-nav');
     nav.setAttribute('aria-label', 'Menu principal');
     this.titleButtons = this.titleItems.map((it, i) => {
       const b = h('button', 'title-item') as HTMLButtonElement;
       b.type = 'button';
-      b.innerHTML = '<svg class="play" width="18" height="20" viewBox="0 0 18 20" aria-hidden="true"><path d="M2 2 L16 10 L2 18 Z"/></svg>';
-      const text = h('span', 'title-label');
-      text.append(h('span', '', it.label));
-      if (it.sub) text.append(h('span', 'title-sub', it.sub));
-      b.append(text);
+      b.append(h('span', '', it.label));
+      if (it.sub) b.append(h('span', 'title-sub', it.sub));
       b.addEventListener('click', () => it.run());
       b.addEventListener('pointerenter', () => {
         this.titleFocus = i;
@@ -202,7 +203,7 @@ export class Menu {
     const keys = h('div', 'keys');
     keys.append(keyHint('Espace', 'Valider'), keyHint('Flèches', 'Choisir'), keyHint('Échap', 'Réglages'));
     foot.append(keys, h('span', 'credit', 'Clubs, sélections et joueurs : données de fmastra'));
-    el.append(art, head, nav, foot);
+    el.append(art, h('div', 'title-shade'), h('h1', 'logo-title', 'Sensible\nOpus'), nav, foot);
     this.renderTitleFocus();
   }
 
@@ -210,33 +211,6 @@ export class Menu {
     this.titleButtons.forEach((b, i) => b.classList.toggle('focus', i === this.titleFocus));
     // sur un écran bas, l'entrée choisie au clavier reste visible au-dessus du bandeau des touches
     this.titleButtons[this.titleFocus]?.scrollIntoView({ block: 'nearest' });
-  }
-
-  /** Deux joueurs aux couleurs de clubs tirés au hasard parmi les plus grands. */
-  private titleFigures() {
-    const c = document.createElement('canvas');
-    c.className = 'title-figs';
-    c.width = 760;
-    c.height = 720;
-    const g = c.getContext('2d')!;
-    const big = this.data.competitions.cl.teams.slice(0, 12).map((i) => this.data.clubs[i]);
-    const a = big[Math.floor(Math.random() * big.length)];
-    const b = big.filter((x) => x !== a)[Math.floor(Math.random() * (big.length - 1))];
-    const figs: [Kit, number, number, number, number, number][] = [
-      [pickAwayKit(a.home, b), 620, 640, 8, -0.55, 3],
-      [a.home, 430, 560, 10.5, 0.4, 1],
-    ];
-    for (const [kit, x, y, s, fx, look] of figs) {
-      const pose: FigurePose = { x: 0, y: 0, fx, fy: 0.9, vx: 0, speed: 110, animT: 0.2, state: 'run', stateT: 0 };
-      g.save();
-      g.translate(x, y);
-      g.scale(s, s);
-      drawFigureShadow(g, pose);
-      drawFigure(g, pose, makeFigurePaint(kit), look, 10);
-      g.restore();
-    }
-    c.setAttribute('aria-hidden', 'true');
-    return c;
   }
 
   // ————— choix des équipes —————
@@ -248,7 +222,7 @@ export class Menu {
     this.groups = mode === 'friendly' ? this.data.leagues.map((_, i) => i) : eligibleGroups(this.data, mode);
     const picks = this.restore();
     const count = mode === 'friendly' ? 2 : 1;
-    this.sides = picks.slice(0, count).map((c) => ({ ...this.place(c), el: h('section', 'card') }));
+    this.sides = picks.slice(0, count).map((c) => ({ ...this.place(c), el: h('section', 'side') }));
     this.build();
     this.render();
   }
@@ -375,9 +349,10 @@ export class Menu {
     const head = h('header', 'menu-head');
     const back = arrowButton('Retour à l’écran titre', -1, () => this.showTitle());
     back.classList.add('back');
-    const chip = this.mode === 'friendly' ? 'Match amical' : COMP_NAMES[this.mode];
-    head.append(back, h('h1', '', 'Choisis ton équipe'), h('span', 'chip', chip));
-    const cards = h('div', 'cards');
+    head.append(back, h('h1', '', this.mode === 'friendly' ? 'Match amical' : COMP_NAMES[this.mode]));
+    const main = h('div', this.mode === 'friendly' ? 'select-main' : 'select-main comp');
+    this.stage.replaceChildren();
+    this.stage.className = this.mode === 'friendly' ? 'stage duel' : 'stage';
     this.sides.forEach((s, i) => {
       s.el.addEventListener('click', () => {
         if (this.active !== i) {
@@ -385,33 +360,32 @@ export class Menu {
           this.render();
         }
       });
-      cards.append(s.el);
-      if (i === 0) cards.append(h('div', 'vs', this.mode === 'friendly' ? 'VS' : 'GO'));
+      main.append(s.el);
+      if (i === 0) main.append(this.stage);
     });
     this.panel = null;
     if (this.mode !== 'friendly') {
-      const panel = h('section', 'card comp-panel');
+      const panel = h('section', 'comp-panel');
       panel.addEventListener('click', () => {
         if (this.active !== 1) {
           this.active = 1;
           this.render();
         }
       });
-      cards.append(panel);
+      main.append(panel);
       this.panel = panel;
     }
     const foot = h('footer', 'menu-foot');
     const nations = this.mode === 'world' || this.mode === 'euro';
-    const help = [
-      nations ? '←/→ : sélection · ↑/↓ : confédération' : this.mode === 'friendly' ? '←/→ : équipe · ↑/↓ : championnat ou sélections' : '←/→ : club · ↑/↓ : championnat',
-      this.mode === 'league' ? 'puis ←/→ : format' : '',
-      'Espace : valider · Retour arrière : revenir',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    foot.append(h('p', 'menu-help', help), this.kickoffBtn);
-    const credit = h('p', 'menu-credit', 'Clubs, écussons, sélections, tenues et joueurs : données de fmastra.');
-    el.append(head, cards, foot, credit);
+    const keys = h('div', 'keys');
+    keys.append(
+      keyHint('← →', nations ? 'Sélection' : this.mode === 'friendly' ? 'Équipe' : 'Club'),
+      keyHint('↑ ↓', nations ? 'Confédération' : this.mode === 'friendly' ? 'Championnat ou sélections' : 'Championnat'),
+      keyHint('Espace', 'Valider'),
+      keyHint('Retour arrière', 'Revenir'),
+    );
+    foot.append(keys, this.kickoffBtn);
+    el.append(head, main, foot);
   }
 
   private kitFor(i: number): Kit {
@@ -422,8 +396,9 @@ export class Menu {
   private render() {
     if (this.screen !== 'select') return;
     this.sides.forEach((s, i) => this.renderCard(s, i));
+    this.renderStage();
     if (this.panel) this.renderPanel(this.panel);
-    this.kickoffBtn.textContent = this.mode === 'friendly' ? "Coup d'envoi !" : 'C’est parti !';
+    this.kickoffBtn.textContent = this.mode === 'friendly' ? 'Coup d’envoi' : 'Commencer';
     this.kickoffBtn.classList.toggle('ready', this.active === 1);
   }
 
@@ -433,25 +408,20 @@ export class Menu {
     const club = this.club(0);
     el.innerHTML = '';
     el.classList.toggle('active', this.active === 1);
-    const top = h('div', 'card-head');
-    top.style.background = '#2A3458';
-    top.style.color = '#fff';
-    top.append(h('span', '', 'LA COMPÉTITION'), h('span', 'pill', COMP_NAMES[mode]));
-    const body = h('div', 'panel-body');
     const { teams, replaced } = participants(this.data, mode, club);
     const title = mode === 'league' ? this.data.leagues[club.league].name : COMP_NAMES[mode];
-    body.append(h('div', 'panel-title', title));
+    el.append(h('h2', '', title));
     const list = h('ul', 'format');
     for (const line of FORMATS[mode]) list.append(h('li', '', line));
-    body.append(list);
+    el.append(list);
     if (mode === 'league') {
       const n = teams.length;
       const seg = h('div', 'segmented');
       seg.setAttribute('role', 'radiogroup');
       seg.setAttribute('aria-label', 'Format du championnat');
       for (const [single, label] of [
-        [false, `Aller-retour · ${(n - 1) * 2} journées`],
-        [true, `Aller simple · ${n - 1} journées`],
+        [false, `Aller-retour, ${(n - 1) * 2} journées`],
+        [true, `Aller simple, ${n - 1} journées`],
       ] as const) {
         const b = h('button', 'seg-btn', label) as HTMLButtonElement;
         b.type = 'button';
@@ -466,13 +436,13 @@ export class Menu {
         });
         seg.append(b);
       }
-      body.append(seg);
+      el.append(seg);
     } else {
-      const status = h('div', replaced ? 'status warn' : 'status ok');
+      const status = h('p', replaced ? 'status warn' : 'status ok');
       status.textContent = replaced
         ? `${club.name} n'est pas qualifié${club.nation ? 'e' : ''} : ${club.nation ? 'elle' : 'il'} prend la place de ${replaced.name}.`
         : `${club.name} fait partie des qualifiés.`;
-      body.append(status);
+      el.append(status);
     }
     const grid = h('div', 'entrants');
     grid.setAttribute('aria-label', `${teams.length} participants`);
@@ -482,97 +452,84 @@ export class Menu {
       cell.append(logoCanvas(this.data, t, 26));
       grid.append(cell);
     }
-    body.append(grid);
+    el.append(grid);
     const saved = this.handlers.saved();
-    if (saved && saved.champion === undefined) body.append(h('p', 'panel-note', `La compétition en cours (${saved.name}) sera remplacée.`));
-    el.append(top, body);
+    if (saved && saved.champion === undefined) el.append(h('p', 'panel-note', `La compétition en cours (${saved.name}) sera remplacée.`));
   }
 
   private renderCard(s: Side, i: number) {
     const club = this.club(i);
     const league = this.data.leagues[this.groups[s.group]];
-    const kit = this.mode === 'friendly' ? this.kitFor(i) : club.home;
     const el = s.el;
     el.innerHTML = '';
     el.classList.toggle('active', this.active === i);
     if (this.active === i && this.open) el.scrollIntoView({ block: 'nearest' });
     el.setAttribute('aria-label', `${i === 0 ? 'Votre équipe' : 'Adversaire'} : ${club.name}`);
 
-    const top = h('div', 'card-head');
-    const color = kit.colors[0];
-    top.style.background = color;
-    top.style.color = luminance(hexToRgb(color)) > 150 ? '#1B2340' : '#FFFFFF';
-    top.append(h('span', '', i === 0 ? 'JOUEUR 1 · CLAVIER' : 'ORDINATEUR'), h('span', 'pill', i === 0 ? 'P1' : 'CPU'));
-
     const leagueRow = h('div', 'league-row');
-    const groupLabel = league.kind === 'league' ? `${league.name} · ${league.country}` : league.kind === 'clubs' ? 'Autres clubs européens' : `Sélections · ${league.name}`;
+    const groupLabel = league.kind === 'league' ? `${league.name}, ${league.country}` : league.kind === 'clubs' ? 'Autres clubs européens' : `Sélections, ${league.name}`;
     leagueRow.append(
       arrowButton('Groupe précédent', -1, () => this.moveLeague(i, -1)),
       h('span', 'league', groupLabel),
       arrowButton('Groupe suivant', 1, () => this.moveLeague(i, 1)),
     );
 
-    const body = h('div', 'card-body');
-    const kitBox = h('div', 'kit-box');
-    const prev = arrowButton('Équipe précédente', -1, () => this.moveClub(i, -1));
-    prev.classList.add('club-prev');
-    kitBox.append(h('div', 'turf'), this.kitCanvas(kit, club), prev);
-
-    const info = h('div', 'info');
     const nameRow = h('div', 'name-row');
-    const logo = document.createElement('canvas');
-    logo.className = 'logo';
-    logo.width = logo.height = 112;
-    drawLogo(logo.getContext('2d')!, this.data, club, 0, 0, 112);
-    const next = arrowButton('Équipe suivante', 1, () => this.moveClub(i, 1));
-    nameRow.append(logo, h('div', 'club-name', club.name), next);
-    const sub = h('div', 'club-sub', clubSubtitle(club));
+    nameRow.append(logoCanvas(this.data, club, 60, 'logo'), h('h2', club.name.length > 10 ? 'club-name long' : 'club-name', club.name));
     const { shape, label } = clubTactics(club);
-    const style = h('div', 'club-sub', `${shape} · ${label}`);
+    const sub = h('div', 'club-sub');
+    sub.append(h('span', '', clubSubtitle(club)), h('span', '', `${shape}, ${label}`));
+    const nav = h('div', 'club-nav');
+    nav.append(arrowButton('Équipe précédente', -1, () => this.moveClub(i, -1)), sub, arrowButton('Équipe suivante', 1, () => this.moveClub(i, 1)));
 
     const stats = h('div', 'stats');
     for (const r of clubRatings(club)) {
       const row = h('div', 'stat');
-      row.append(h('span', 'stat-label', r.label));
       const segs = h('span', 'segs');
       segs.setAttribute('role', 'img');
       segs.setAttribute('aria-label', `${r.value} sur 5`);
-      for (let k = 0; k < 5; k++) {
-        const g = h('span', 'seg');
-        if (k < r.value) g.style.background = 'var(--seg-on)';
-        segs.append(g);
-      }
-      row.append(segs);
+      for (let k = 0; k < 5; k++) segs.append(h('span', k < r.value ? 'seg on' : 'seg'));
+      row.append(h('span', '', r.label[0] + r.label.slice(1).toLowerCase()), segs);
       stats.append(row);
     }
-    stats.style.setProperty('--seg-on', luminance(hexToRgb(color)) > 215 ? (kit.colors[1] !== color ? kit.colors[1] : '#1B2340') : color);
-    info.append(nameRow, sub, style, stats);
-    body.append(kitBox, info);
 
     const lineup = h('ol', 'lineup');
     for (const p of club.players) {
       const li = h('li');
-      li.title = `${p.full} · ${p.nat}`;
+      li.title = `${p.full}, ${p.nat}`;
       li.append(h('span', 'num', String(p.num)), h('span', 'pname', p.name), h('span', 'pos', POS_LABEL[p.pos] ?? p.pos));
       lineup.append(li);
     }
-    el.append(top, leagueRow, body, lineup);
+    el.append(h('span', 'who', i === 0 ? 'Ton équipe' : 'Ordinateur'), leagueRow, nameRow, nav, stats, lineup);
   }
 
-  private kitCanvas(kit: Kit, club: Club) {
-    // joueur de face, légèrement tournée, dessinée au double de la taille affichée
+  /** Maillots au centre : seul celui qui change est redessiné, avec un petit rebond. */
+  private renderStage() {
+    this.sides.forEach((_, i) => {
+      const shirt = this.shirt(i);
+      const old = this.stage.children[i] as HTMLElement | undefined;
+      if (old?.dataset.key === shirt.dataset.key) return;
+      if (old) {
+        shirt.classList.add('new');
+        old.replaceWith(shirt);
+      } else this.stage.append(shirt);
+    });
+  }
+
+  /** Maillot porté par l'équipe : la tenue extérieure si les couleurs se confondent. */
+  private shirt(i: number) {
+    const club = this.club(i);
+    const kit = this.mode === 'friendly' ? this.kitFor(i) : club.home;
+    const src = jerseyCanvas(this.data, club, kit);
+    // copie : les deux camps peuvent montrer le même maillot
     const c = document.createElement('canvas');
-    c.className = 'kit';
-    c.width = 300;
-    c.height = 480;
-    const g = c.getContext('2d')!;
-    const pose: FigurePose = { x: 0, y: 0, fx: 0.32, fy: 0.95, vx: 0, speed: 0, animT: 0, state: 'run', stateT: 0 };
-    g.translate(150, 446);
-    g.scale(10.5, 10.5);
-    drawFigureShadow(g, pose);
-    drawFigure(g, pose, makeFigurePaint(kit), 10, 10);
-    c.setAttribute('aria-label', `Tenue de ${club.name}`);
+    c.className = 'shirt';
+    c.dataset.key = `${club.id}|${kit.pattern}|${kit.colors.join()}`;
+    c.width = src.width;
+    c.height = src.height;
+    c.getContext('2d')!.drawImage(src, 0, 0);
     c.setAttribute('role', 'img');
+    c.setAttribute('aria-label', `Maillot de ${club.name}`);
     return c;
   }
 }

@@ -1,5 +1,5 @@
 @echo off
-rem Lance Crampons en local et ouvre le jeu dans le navigateur.
+rem Lance Sensible Opus en local et ouvre le jeu dans le navigateur.
 cd /d "%~dp0crampons"
 
 where npm >nul 2>nul || (
